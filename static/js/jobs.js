@@ -137,7 +137,7 @@
     const kw = state.keyword.trim().toLowerCase();
     if (kw && !(job.title.toLowerCase().includes(kw) || job.company.toLowerCase().includes(kw) || job.tags.join(' ').toLowerCase().includes(kw))) return false;
     const loc = state.location.trim().toLowerCase();
-    if (loc && !job.location.toLowerCase().includes(loc)) return false;
+    if (loc) { const first = loc.split(',')[0].trim(); const jl = job.location.toLowerCase(); if (!(jl.includes(first) || loc.split(',').every(t => jl.includes(t.trim())))) return false; }
     if (state.industries.size && !state.industries.has(job.industry)) return false;
     if (state.jobTypes.size && !state.jobTypes.has(job.type)) return false;
     if (state.workModes.size && !state.workModes.has(job.mode)) return false;

@@ -1,12 +1,12 @@
 <header class="nx-apps-topbar">
   <a class="nx-apps-brand" href="/" aria-label="JOBFLEX home">
-    <img src="{{ url_for('static', filename='images/jobflex-logo-horizontal.png') }}" alt="JOBFLEX" class="h-9 w-auto max-w-[160px] object-contain">
+    <img src="{{ url_for('static', filename='images/jobflex-logo-horizontal.png') }}" alt="JOBFLEX" class="h-12 w-auto max-w-[215px] object-contain">
   </a>
   <div class="nx-apps-global-search">
     <i data-lucide="search"></i>
     <input type="search" aria-label="Search jobs, companies, or skills" placeholder="Search jobs, companies, or skills (e.g. Python, Software Engineer)">
   </div>
-  <button class="nx-apps-location" type="button"><i data-lucide="map-pin"></i><span>Australia</span><i data-lucide="chevron-down" class="nx-apps-chev"></i></button>
+  <button class="nx-apps-location" type="button"><i data-lucide="map-pin"></i><span>Worldwide</span><i data-lucide="chevron-down" class="nx-apps-chev"></i></button>
   <button class="nx-apps-top-icon" type="button" aria-label="Notifications"><i data-lucide="bell"></i><span class="nx-apps-notification-dot">1</span></button>
   <button class="nx-apps-user" type="button" aria-label="User account">
     <span class="nx-apps-avatar">{{ seeker_user.initials if seeker_user is defined and seeker_user else 'R' }}</span>
@@ -38,7 +38,7 @@
   </nav>
   <div class="nx-apps-premium-card">
     <div class="nx-apps-premium-title"><span class="nx-apps-crown"><i data-lucide="crown"></i></span><strong>Go Premium</strong></div>
-    <p>Unlock more opportunities and personalised insights for your Australian career.</p>
+    <p>Unlock more opportunities and personalised insights for your career.</p>
     <ul><li><i data-lucide="check-circle-2"></i>Track unlimited applications</li><li><i data-lucide="check-circle-2"></i>Get interview tips</li><li><i data-lucide="check-circle-2"></i>AI application insights</li><li><i data-lucide="check-circle-2"></i>Priority job alerts</li></ul>
     <a href="/seeker/upgrade" class="nx-apps-premium-button">View Plans <i data-lucide="arrow-right"></i></a>
   </div>

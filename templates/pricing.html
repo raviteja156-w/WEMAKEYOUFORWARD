@@ -18,7 +18,7 @@
       {% endif %}
       <p class="font-display font-semibold text-navy">{{ p.name }}</p>
       <p class="text-xs text-ink/50 mt-1 mb-4">{{ p.tagline }}</p>
-      <p class="font-display text-3xl font-bold text-navy mb-1">${{ p.price }}<span class="text-sm font-normal text-ink/40"> AUD</span></p>
+      <p class="font-display text-3xl font-bold text-navy mb-1">${{ p.price }}<span class="text-sm font-normal text-ink/40"> {{ currency_label }}</span></p>
       <p class="text-xs text-ink/40 mb-5">per job / 30 days</p>
       <ul class="space-y-2.5 mb-6 flex-1">
         {% for f in p.features %}

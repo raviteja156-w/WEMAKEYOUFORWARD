@@ -30,7 +30,7 @@
   </div>
 
   <div data-abn-group {% if not values.is_registered %}hidden{% endif %}>
-    {{ text_field('abn', 'Australian Business Number (ABN)', values.abn, errors, placeholder='e.g. 12 345 678 901', required=false, optional=true, inputmode='numeric', maxlength=14, hint='Add your ABN to help verify your business.') }}
+    {{ text_field('abn', 'Business registration number', values.abn, errors, placeholder='ABN, EIN, GSTIN, Company no. ...', required=false, optional=true, maxlength=40, hint='Optional. Australian companies: enter your 11-digit ABN. Elsewhere: your company or tax registration number.') }}
   </div>
 
   <div class="nx-section"><span class="icon-badge icon-badge-mint w-8 h-8"><i data-lucide="user-round" class="w-4 h-4"></i></span><h2>Primary contact person</h2></div>
@@ -59,4 +59,32 @@
   <button type="submit" class="btn btn-accent btn-block mt-7"><span class="btn-label">{{ 'Save changes' if editing else 'Save and continue' }}</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
   {% if editing %}<p class="auth-foot"><a class="auth-link" href="{{ url_for('employer_dashboard') }}">Cancel</a></p>{% endif %}
 </form>
+{% if editing %}
+<div class="mt-8 border border-rose/30 bg-rose/[0.04] rounded-2xl p-5">
+  <h3 class="font-display font-bold text-sm text-rose flex items-center gap-2"><i data-lucide="alert-triangle" class="w-4 h-4"></i> Danger zone</h3>
+  <p class="text-xs text-cream/60 mt-1">Permanently delete your employer account, company profile, every job listing and all applications to them. This cannot be undone.</p>
+  <button type="button" id="btn-delete-employer" class="btn btn-sm mt-3 bg-rose hover:bg-rose/80 text-white font-bold inline-flex items-center gap-1.5"><i data-lucide="trash-2" class="w-4 h-4"></i> Delete employer account</button>
+</div>
+<script>
+(function () {
+  var btn = document.getElementById('btn-delete-employer');
+  if (!btn) return;
+  btn.addEventListener('click', async function () {
+    var typed = prompt('This permanently deletes your company, all job listings and all applications.
+
+Type DELETE to confirm.');
+    if (typed !== 'DELETE') return;
+    btn.disabled = true;
+    try {
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      var res = await fetch('/api/employer/delete-account', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': meta ? meta.content : '' } });
+      var data = await res.json();
+      if (data.ok) { window.location.href = data.redirect || '/'; return; }
+      alert(data.error || 'Failed to delete account.');
+    } catch (e) { alert('Network error while deleting account.'); }
+    btn.disabled = false;
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

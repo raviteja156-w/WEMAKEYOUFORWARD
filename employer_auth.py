@@ -36,7 +36,7 @@ CFG = {
     "page_label": "Employer",
     "ask_name": False,
     "register_title": "Create employer account",
-    "register_sub": "Join thousands of Australian employers hiring great talent.",
+    "register_sub": "Join employers around the world hiring great talent.",
     "login_page_title": "Employer login",
     "login_sub": "Sign in to manage your jobs, candidates and company profile.",
     "other_bp": "seeker",
@@ -178,6 +178,21 @@ def register():
     )
 
 
+# --------------------------------------------------------------- skip demo --
+@bp.route("/skip", methods=["GET", "POST"])
+def skip():
+    """Testing phase bypass: logs in directly as demo employer without credentials."""
+    emp = db.get_employer_by_email(DEMO_EMAIL)
+    if not emp or not emp.get("onboarding_complete"):
+        eid = seed_demo("EmployerDemo123!")
+        emp = db.get_employer(eid)
+    if emp:
+        _start_session(emp["id"])
+        session["demo_role"] = "employer"
+        flash("Entered as Employer (Test Demo Mode).", "info")
+    return redirect(url_for("employer_dashboard"))
+
+
 # --------------------------------------------------------------- login --
 @bp.route("/login", methods=["GET", "POST"])
 def login():
@@ -256,7 +271,7 @@ def setup():
             "country": form.get("country", "AU"),
             "registered_name": v.clean_text(form.get("registered_name"), 150),
             "is_registered": form.get("is_registered", "yes") == "yes",
-            "abn": v.digits_only(form.get("abn")),
+            "abn": (v.digits_only(form.get("abn")) if form.get("country", "AU") == "AU" else v.clean_text(form.get("abn"), 40)),
             "contact_first": v.clean_text(form.get("contact_first"), 50),
             "contact_last": v.clean_text(form.get("contact_last"), 50),
             "phone_country": form.get("phone_country", "AU"),
@@ -268,7 +283,7 @@ def setup():
             errors["country"] = "Choose a country."
         if len(f["registered_name"]) < 2:
             errors["registered_name"] = "Enter your registered business name."
-        if f["is_registered"] and f["abn"] and not v.is_valid_abn(f["abn"]):
+        if f["is_registered"] and f["abn"] and f["country"] == "AU" and not v.is_valid_abn(f["abn"]):
             errors["abn"] = "That ABN doesn't look right. Check the 11 digits and try again."
         if not f["is_registered"]:
             f["abn"] = ""

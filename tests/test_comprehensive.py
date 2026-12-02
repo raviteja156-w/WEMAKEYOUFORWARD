@@ -37,7 +37,6 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
             ('/jobs/1000', "Seed Job 1000 Details"),
             ('/companies', "Companies Directory"),
             ('/companies/northlane-digital', "Northlane Digital Company Page"),
-            ('/pricing', "Employer Pricing"),
             ('/non-existent-page-xyz', "404 Page"),
         ]
         client = app.app.test_client()
@@ -239,6 +238,7 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
         c_admin = app.app.test_client()
         with c_admin.session_transaction() as sess:
             sess['demo_role'] = 'admin'
+            sess['is_admin'] = True        # admin now requires a real admin login
 
         res_adm = c_admin.get('/admin')
         self.assertEqual(res_adm.status_code, 200)

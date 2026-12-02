@@ -49,6 +49,8 @@
       });
     });
     abnInput.addEventListener('input', () => {
+      const countryEl = document.querySelector('[name="country"]');
+      if (countryEl && countryEl.value !== 'AU') return;            // ABN grouping is Australia-only
       const d = abnInput.value.replace(/\D/g, '').slice(0, 11);
       abnInput.value = [d.slice(0, 2), d.slice(2, 5), d.slice(5, 8), d.slice(8, 11)].filter(Boolean).join(' ');
     });

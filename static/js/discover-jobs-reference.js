@@ -78,7 +78,8 @@
     if (tokens(state.keyword).length && relevance(job) < 0) return false;
     if (state.location.trim()) {
       const loc = norm(job.location) + ' ' + norm(job.mode);
-      if (!tokens(state.location).every(t => loc.includes(t) || (t === 'australia'))) return false;
+      const first = norm(state.location.split(',')[0]);
+      if (!(first && loc.includes(first)) && !tokens(state.location).every(t => loc.includes(t))) return false;
     }
     if (state.type && job.type !== state.type) return false;
     if (state.experience && job.experience !== state.experience) return false;

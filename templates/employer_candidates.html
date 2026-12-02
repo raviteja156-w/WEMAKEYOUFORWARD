@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Find Candidates — JOBFLEX{% endblock %}
+{% block content %}
+<div class="max-w-6xl mx-auto px-5 md:px-8 py-8 md:py-10">
+  <div class="mb-7 flex items-center gap-3">
+    <span class="icon-badge icon-badge-indigo w-11 h-11"><i data-lucide="user-search" class="w-5 h-5"></i></span>
+    <div>
+      <h1 class="font-display text-2xl md:text-3xl font-bold text-cream tracking-tight">Find candidates</h1>
+      <p class="text-sm text-cream/55 mt-1">Search job seekers in any country. Pick a country, then narrow by state, district and city or area.</p>
+    </div>
+  </div>
+
+  <form id="cand-form" class="card p-5 md:p-6 mb-6" onsubmit="return false">
+    <div class="grid md:grid-cols-3 gap-4 items-start">
+      <div>
+        <label class="text-sm font-medium text-navy block mb-1.5">Skills or job title</label>
+        <input id="cand-q" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5" placeholder="e.g. React, nurse, accountant" autocomplete="off">
+      </div>
+      <div class="md:col-span-2">
+        <div data-geo-cascade data-name="cand_loc" data-input-class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5"></div>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-3 mt-5">
+      <button type="submit" id="cand-search" class="btn btn-accent"><i data-lucide="search" class="w-4 h-4"></i>Search candidates</button>
+      <button type="button" id="cand-clear" class="btn btn-ghost">Clear</button>
+      <span id="cand-count" class="text-sm text-cream/55"></span>
+    </div>
+  </form>
+
+  <div id="cand-results" class="grid md:grid-cols-2 gap-4"></div>
+  <div id="cand-pager" class="flex justify-center gap-2 mt-6"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  let page = 1, loc = '';
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  document.addEventListener('geochange', (e) => { loc = e.detail.location || ''; });
+
+  async function run(p) {
+    page = p || 1;
+    const qs = new URLSearchParams({ q: $('cand-q').value.trim(), location: loc, page });
+    $('cand-results').innerHTML = '<p class="text-sm text-cream/50 col-span-full">Searching…</p>';
+    try {
+      const res = await fetch('/api/employer/candidates?' + qs, { credentials: 'same-origin' });
+      const j = await res.json();
+      if (!j.ok) throw new Error(j.error || 'Search failed');
+      $('cand-count').textContent = j.total + ' candidate' + (j.total === 1 ? '' : 's') + (loc ? ' in ' + loc : ' worldwide');
+      $('cand-results').innerHTML = j.candidates.length ? j.candidates.map(card).join('') :
+        '<div class="card p-8 text-center col-span-full"><p class="font-display font-semibold text-navy">No candidates found</p><p class="text-sm text-ink/60 mt-1">Try a broader location (just the country) or fewer keywords.</p></div>';
+      $('cand-pager').innerHTML = j.pages > 1 ? Array.from({ length: Math.min(j.pages, 10) }, (_, i) =>
+        '<button class="btn ' + (i + 1 === j.page ? 'btn-accent' : 'btn-ghost') + ' btn-sm" data-p="' + (i + 1) + '">' + (i + 1) + '</button>').join('') : '';
+      if (window.lucide) lucide.createIcons();
+    } catch (err) {
+      $('cand-results').innerHTML = '<p class="text-sm text-red-400 col-span-full">' + esc(err.message) + '</p>';
+    }
+  }
+  function card(c) {
+    const skills = c.skills.map((s) => '<span class="chip">' + esc(s) + '</span>').join(' ');
+    const meta = [c.pref_work_mode, c.pref_job_type, c.work_rights].filter(Boolean).map(esc).join(' · ');
+    return '<div class="card p-5"><div class="flex items-start gap-3">' +
+      '<span class="w-11 h-11 rounded-full bg-indigo/15 text-indigo font-display font-bold flex items-center justify-center shrink-0">' + esc(c.initials) + '</span>' +
+      '<div class="min-w-0"><p class="font-display font-semibold text-navy truncate">' + esc(c.name) + '</p>' +
+      '<p class="text-sm text-ink/70 truncate">' + esc(c.headline || 'Job seeker') + '</p>' +
+      '<p class="text-xs text-ink/50 mt-0.5 flex items-center gap-1"><i data-lucide="map-pin" class="w-3.5 h-3.5"></i>' + esc(c.location || 'Location not set') + '</p></div></div>' +
+      (skills ? '<div class="flex flex-wrap gap-1.5 mt-3">' + skills + '</div>' : '') +
+      '<p class="text-xs text-ink/50 mt-3">' + (meta || '') + (c.experience_count ? (meta ? ' · ' : '') + c.experience_count + ' role' + (c.experience_count > 1 ? 's' : '') : '') + '</p></div>';
+  }
+  $('cand-form').addEventListener('submit', () => run(1));
+  $('cand-clear').addEventListener('click', () => { $('cand-q').value = ''; loc = ''; document.querySelectorAll('#cand-form [data-k]').forEach((i) => { i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); }); run(1); });
+  $('cand-pager').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (b) run(Number(b.dataset.p)); });
+  run(1);
+})();
+</script>
+{% endblock %}

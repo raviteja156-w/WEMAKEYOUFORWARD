@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from flask import g, has_app_context
 
 from db import get_db
+import encryption
 
 log = logging.getLogger(__name__)
 
@@ -129,6 +130,135 @@ def update_job(job_id, **fields):
         _invalidate()
 
 
+def delete_job(job_id, employer=None):
+    """Permanently delete a job and all associated applications, saved jobs, and orders.
+    If employer is provided, verifies ownership."""
+    job = get_job(job_id)
+    if not job:
+        return False, "Job not found."
+    if employer and not _owns(employer, job):
+        return False, "You do not have permission to delete this job."
+    try:
+        get_db().table("applications").delete().eq("job_id", job_id).execute()
+        get_db().table("saved_jobs").delete().eq("job_id", job_id).execute()
+        try:
+            get_db().table("job_orders").delete().eq("job_id", job_id).execute()
+        except Exception:
+            pass
+        get_db().table("jobs").delete().eq("id", job_id).execute()
+        _invalidate()
+        return True, "Job deleted successfully."
+    except Exception as exc:
+        log.error("Failed to delete job %s: %s", job_id, exc)
+        return False, f"Database error: {str(exc)}"
+
+
+def bulk_create_jobs(employer, company, jobs_list, default_status="Approved"):
+    """Batch-insert multiple validated jobs for an employer.
+    Prevents duplicates and returns upload summary."""
+    if not jobs_list:
+        return {"ok": False, "error": "No jobs provided.", "created_count": 0}
+
+    existing_titles = {j["title"].strip().lower() for j in jobs_for_employer(employer)}
+    to_insert = []
+    skipped = []
+    today = date.today()
+    default_closing = (today + timedelta(days=30)).isoformat()
+
+    for item in jobs_list:
+        title = str(item.get("title") or "").strip()
+        if not title:
+            skipped.append({"title": "Untitled", "reason": "Missing job title."})
+            continue
+
+        if title.lower() in existing_titles:
+            skipped.append({"title": title, "reason": "A job with this title already exists in your listings."})
+            continue
+
+        existing_titles.add(title.lower())
+
+        row = {
+            "employer_id": employer["id"],
+            "is_demo": False,
+            "title": title[:120],
+            "company": company["name"],
+            "company_initials": company.get("initials") or company["name"][:2].upper(),
+            "company_color": company.get("color") or "#5D4FE0",
+            "location": item.get("location") or "Sydney, NSW",
+            "type": item.get("type") or "Full-time",
+            "mode": item.get("mode") or "Hybrid",
+            "experience": item.get("experience") or "3-5 years",
+            "industry": item.get("industry") or "Technology",
+            "salary_min": int(item.get("salary_min") or 70000),
+            "salary_max": int(item.get("salary_max") or 100000),
+            "tags": item.get("skills") or [item.get("industry") or "General"],
+            "closing_date": default_closing,
+            "featured": False,
+            "urgent": False,
+            "status": default_status,
+            "views": 0,
+            "about_role": str(item.get("description") or f"Join {company['name']} as a {title}.")[:5000],
+            "responsibilities": item.get("responsibilities") or ["Deliver against primary job objectives", "Collaborate with cross-functional teams"],
+            "requirements": item.get("requirements") or [f"Experience level: {item.get('experience', '3-5 years')}"],
+            "benefits": item.get("benefits") or ["Competitive salary package", "Flexible work arrangements"],
+            "about_company": f"{company['name']} is hiring through JOBFLEX.",
+        }
+        to_insert.append(row)
+
+    if not to_insert:
+        return {
+            "ok": True,
+            "created_count": 0,
+            "skipped_count": len(skipped),
+            "skipped": skipped,
+            "message": "All jobs were duplicates or missing titles."
+        }
+
+    try:
+        res = get_db().table("jobs").insert(to_insert).execute()
+        _invalidate()
+        created_rows = res.data or []
+        return {
+            "ok": True,
+            "created_count": len(created_rows),
+            "created_ids": [r["id"] for r in created_rows],
+            "skipped_count": len(skipped),
+            "skipped": skipped
+        }
+    except Exception as exc:
+        log.error("Bulk job insert failed: %s", exc)
+        return {"ok": False, "error": f"Database error: {str(exc)}", "created_count": 0}
+
+
+def delete_employer_account(employer_id):
+    """Permanently delete an employer, their company, jobs, and applications."""
+    try:
+        jobs_res = get_db().table("jobs").select("id").eq("employer_id", employer_id).execute()
+        for j in (jobs_res.data or []):
+            get_db().table("applications").delete().eq("job_id", j["id"]).execute()
+            get_db().table("saved_jobs").delete().eq("job_id", j["id"]).execute()
+        get_db().table("jobs").delete().eq("employer_id", employer_id).execute()
+        get_db().table("job_orders").delete().eq("employer_id", employer_id).execute()
+        get_db().table("companies").delete().eq("employer_id", employer_id).execute()
+        get_db().table("employers").delete().eq("id", employer_id).execute()
+        _invalidate()
+        return True, "Employer account deleted."
+    except Exception as exc:
+        log.error("Failed to delete employer %s: %s", employer_id, exc)
+        return False, str(exc)
+
+
+def admin_delete_user(user_type, user_id):
+    """Admin tool to delete any seeker or employer account."""
+    if user_type == "seeker":
+        import seeker_store
+        ok = seeker_store.delete_seeker_account(user_id)
+        return ok, "Seeker deleted" if ok else "Failed to delete seeker"
+    elif user_type == "employer":
+        return delete_employer_account(user_id)
+    return False, "Unknown user type"
+
+
 def add_view(job_id):
     job = get_job(job_id)
     if job:
@@ -151,15 +281,15 @@ def candidates_for_employer(employer):
         my_jobs = {j["id"]: j for j in jobs_for_employer(employer)}
         if not my_jobs:
             return []
-        apps = (get_db().table("applications").select("*").in_("job_id", list(my_jobs))
-                .order("applied_at", desc=True).execute().data or [])
+        apps = [encryption.decrypt_row("applications", a) for a in (get_db().table("applications").select("*").in_("job_id", list(my_jobs))
+                .order("applied_at", desc=True).execute().data or [])]
         seeker_ids = list({a["seeker_id"] for a in apps})
         seekers, profiles = {}, {}
         if seeker_ids:
             for r in get_db().table("seekers").select("id,email,full_name").in_("id", seeker_ids).execute().data or []:
-                seekers[r["id"]] = r
+                seekers[r["id"]] = encryption.decrypt_row("seekers", r)
             for r in get_db().table("seeker_profiles").select("*").in_("seeker_id", seeker_ids).execute().data or []:
-                profiles[r["seeker_id"]] = r
+                profiles[r["seeker_id"]] = encryption.decrypt_row("seeker_profiles", r)
         out = []
         for a in apps:
             job, person, prof = my_jobs[a["job_id"]], seekers.get(a["seeker_id"], {}), profiles.get(a["seeker_id"], {})
@@ -259,3 +389,60 @@ def seed_demo_jobs(build_jobs, demo_reports):
         db.table("admin_reports").insert(demo_reports).execute()
     _invalidate()
     return len(rows)
+
+
+# ------------------------------------------------------------ deletion --
+def log_deletion(entity, entity_id, actor_role, actor_id=None, detail=""):
+    """Best-effort audit trail (table created by migration_004). Never blocks a deletion."""
+    try:
+        get_db().table("deletion_log").insert({"entity": entity, "entity_id": entity_id, "actor_role": actor_role,
+                                               "actor_id": actor_id, "detail": (detail or "")[:300]}).execute()
+    except Exception as exc:
+        log.info("deletion_log not written (%s)", exc)
+
+
+def delete_application(application_id, employer=None, admin=False):
+    """Permanently delete ONE application (and the cover note stored with it).
+    - employer: allowed only if the application belongs to one of that employer's jobs
+    - admin:    allowed for any application
+    Returns (ok, message)."""
+    try:
+        rows = get_db().table("applications").select("id,job_id,seeker_id").eq("id", application_id).limit(1).execute().data or []
+        if not rows:
+            return False, "Application not found."
+        app_row = rows[0]
+        if not admin:
+            if not employer:
+                return False, "Not allowed."
+            job = get_job(app_row["job_id"])
+            if not job or job.get("employer_id") != employer["id"]:
+                return False, "You do not have permission to delete this application."
+        get_db().table("applications").delete().eq("id", application_id).execute()
+        log_deletion("application", application_id, "admin" if admin else "employer", None if admin else employer["id"],
+                     f"job {app_row['job_id']} seeker {app_row['seeker_id']}")
+        return True, "Application deleted."
+    except Exception as exc:
+        log.error("Failed to delete application %s: %s", application_id, exc)
+        return False, "Failed to delete application."
+
+
+def admin_applications(limit=60):
+    """Recent applications across the platform for the admin record manager (names decrypted)."""
+    try:
+        apps = get_db().table("applications").select("*").order("applied_at", desc=True).limit(limit).execute().data or []
+        if not apps:
+            return []
+        sids = list({a["seeker_id"] for a in apps})
+        jids = list({a["job_id"] for a in apps})
+        names = {r["id"]: encryption.decrypt_row("seekers", r) for r in get_db().table("seekers").select("id,email,full_name").in_("id", sids).execute().data or []}
+        titles = {r["id"]: r for r in get_db().table("jobs").select("id,title,company").in_("id", jids).execute().data or []}
+        out = []
+        for a in apps:
+            p, j = names.get(a["seeker_id"], {}), titles.get(a["job_id"], {})
+            out.append({"id": a["id"], "seeker_id": a["seeker_id"], "seeker": (p.get("full_name") or "").strip() or p.get("email", "Seeker"),
+                        "email": p.get("email", ""), "job": j.get("title", f"Job #{a['job_id']}"), "company": j.get("company", ""),
+                        "status": a.get("stage") or a.get("status") or "", "applied": str(a.get("applied_at") or "")[:10]})
+        return out
+    except Exception as exc:
+        log.warning("admin_applications failed: %s", exc)
+        return []

@@ -1,3 +1,20 @@
+// Stripe-aware publish: creates a Stripe Checkout session (server-priced) and redirects to Stripe.
+// When the server has no Stripe key (demo/local) it falls back to the old instant demo publish.
+window.jobflexPayAndPublish = async function (pkg, jobId) {
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': meta ? meta.content : '' };
+  const res = await fetch('/api/payments/job-checkout', {
+    method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ package: pkg, job_id: jobId || null }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(data.error || 'Payment could not be started.');
+  if (data.stripe && data.url) { window.location.assign(data.url); return 'redirect'; }
+  const demo = await fetch('/api/checkout', { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ package: pkg }) });
+  const d2 = await demo.json().catch(() => ({}));
+  if (!demo.ok || !d2.ok) throw new Error(d2.error || 'Could not publish the job.');
+  return 'published';
+};
+
 // ============================================================
 // POST A JOB — multi-step wizard
 // ============================================================
@@ -108,11 +125,15 @@
       const res = await fetch('/api/post-job', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
-      await res.json();
-      await fetch('/api/checkout', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ package: selectedPackage() }),
-      });
-    } catch (e) { /* demo only */ }
+      const created = await res.json();
+      if (!res.ok || !created.ok) throw new Error(created.error || 'Could not save the job.');
+      if (await window.jobflexPayAndPublish(selectedPackage(), created.job_id) === 'redirect') return;   // off to Stripe
+    } catch (e) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Publish Job';
+      if (typeof showToast === 'function') showToast(e.message || 'Something went wrong.', { icon: 'alert-circle' }); else alert(e.message);
+      return;
+    }
     document.getElementById('publish-success-overlay').classList.add('open');
     document.getElementById('publish-success').classList.add('open');
     if (window.lucide) lucide.createIcons();
@@ -132,10 +153,13 @@
     publishBtn.textContent = 'Processing…';
     const pkg = publishBtn.dataset.package;
     try {
-      await fetch('/api/checkout', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ package: pkg }),
-      });
-    } catch (e) {}
+      if (await window.jobflexPayAndPublish(pkg, publishBtn.dataset.job || null) === 'redirect') return;   // off to Stripe
+    } catch (e) {
+      publishBtn.disabled = false;
+      publishBtn.textContent = publishBtn.dataset.label || 'Publish Job';
+      if (typeof showToast === 'function') showToast(e.message || 'Something went wrong.', { icon: 'alert-circle' }); else alert(e.message);
+      return;
+    }
     document.getElementById('checkout-form-state').classList.add('hidden');
     document.getElementById('checkout-success-state').classList.remove('hidden');
     if (window.lucide) lucide.createIcons();

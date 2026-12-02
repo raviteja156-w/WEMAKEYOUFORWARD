@@ -8,7 +8,7 @@
 
 {% macro acc_head(s, n, color) %}
   <summary>
-    <span class="relative w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0" {{ ('style="background:' ~ color ~ '22;color:' ~ color ~ '"')|safe }}>
+    <span class="relative w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0" data-color="{{ color }}">
       <i data-lucide="{{ s.icon }}" class="w-[18px] h-[18px]"></i>
       {% if s.done %}<span class="absolute -right-1 -bottom-1 w-4 h-4 rounded-full bg-mint text-[#04122A] inline-flex items-center justify-center ring-2 ring-[#0D1533]"><i data-lucide="check" class="w-2.5 h-2.5"></i></span>{% endif %}
     </span>
@@ -95,7 +95,7 @@
     <div class="space-y-5 min-w-0">
       {% macro ov_head(icon, title, color, key) %}
       <div class="flex items-center justify-between gap-3 mb-4">
-        <h2 class="nx-h text-[15px] flex items-center gap-2.5"><span class="w-8 h-8 rounded-xl inline-flex items-center justify-center" {{ ('style="background:' ~ color ~ '22;color:' ~ color ~ '"')|safe }}><i data-lucide="{{ icon }}" class="w-4 h-4"></i></span>{{ title }}</h2>
+        <h2 class="nx-h text-[15px] flex items-center gap-2.5"><span class="w-8 h-8 rounded-xl inline-flex items-center justify-center" data-color="{{ color }}"><i data-lucide="{{ icon }}" class="w-4 h-4"></i></span>{{ title }}</h2>
         <a href="{{ url_for('seeker.profile', edit=key) }}" class="nx-link text-xs"><i data-lucide="pencil" class="w-3.5 h-3.5"></i> Edit</a>
       </div>
       {% endmacro %}
@@ -209,7 +209,11 @@
             {{ text_field('full_name', 'Full name', values.full_name, errors, autocomplete='name', placeholder='e.g. Jordan Reyes', icon='user-round') }}
             {{ text_field('headline', 'Headline', values.headline, errors, placeholder='e.g. Software Developer', maxlength=80, icon='badge', hint='Your current or target role. Used for job matching.') }}
             {{ text_field('phone', 'Phone number', values.phone, errors, type='tel', autocomplete='tel', placeholder='e.g. 0412 345 678', inputmode='tel', icon='phone') }}
-            {{ text_field('location', 'Location', values.location, errors, autocomplete='address-level2', placeholder='e.g. Melbourne, VIC', icon='map-pin') }}
+            <div class="nx-field sm:col-span-2">
+              <label class="nx-label">Where are you based? * <span class="text-cream/45 font-normal">(any country)</span></label>
+              <div data-geo-cascade data-name="location" data-value="{{ values.location }}" data-input-class="nx-input"></div>
+              {% if errors.location %}<p class="nx-error">{{ errors.location }}</p>{% endif %}
+            </div>
           </div>
           <button type="submit" class="btn btn-primary mt-5"><i data-lucide="save" class="w-4 h-4"></i>Save basic information</button>
         </form>
@@ -286,13 +290,18 @@
           {{ section_error(errors, 'additional') }}
           <div class="grid sm:grid-cols-2 gap-x-4">
             <div class="nx-field">
-              <label class="nx-label" for="work_rights">Work rights in Australia *</label>
+              <label class="nx-label" for="work_rights">Right to work (work authorisation) *</label>
               <select class="nx-input" id="work_rights" name="work_rights"><option value="">Select…</option>{% for o in work_rights_options %}<option {% if values.work_rights == o %}selected{% endif %}>{{ o }}</option>{% endfor %}</select>
             </div>
             <div class="nx-field">
               <label class="nx-label" for="pref_location">Preferred location</label>
-              <input class="nx-input" id="pref_location" name="pref_location" list="loc-list" value="{{ values.pref_location }}" placeholder="e.g. Sydney, NSW">
-              <datalist id="loc-list">{% for l in locations %}<option value="{{ l }}">{% endfor %}</datalist>
+              <input class="nx-input" id="pref_location" name="pref_location" data-geo-search value="{{ values.pref_location }}" placeholder="Type a city or country, e.g. Hyd, Mel, Berlin">
+            </div>
+            <div class="nx-field sm:col-span-2">
+              <label class="inline-flex items-start gap-2 text-sm text-cream/80 cursor-pointer">
+                <input type="checkbox" name="visible_to_employers" {% if values.get('visible_to_employers', True) %}checked{% endif %} class="mt-1">
+                <span><b class="text-white">Let employers find me</b> — show my headline, skills and location in employer candidate search (your email and phone stay private).</span>
+              </label>
             </div>
             <div class="nx-field">
               <label class="nx-label" for="pref_job_type">Job type</label>
@@ -317,11 +326,76 @@
     </div>
   </div>
   {% endif %}
+
+  <!-- Danger Zone: Account Deletion -->
+  <div class="mt-8 border border-rose/30 bg-rose/[0.04] rounded-2xl p-6">
+    <div class="flex items-center justify-between flex-wrap gap-4">
+      <div>
+        <h3 class="font-display font-bold text-base text-rose flex items-center gap-2">
+          <i data-lucide="alert-triangle" class="w-4 h-4"></i> Danger Zone
+        </h3>
+        <p class="text-xs text-cream/60 mt-1 max-w-xl">
+          Permanently delete your JOBFLEX job seeker account, profile, resume, applications, and saved jobs. This action is irreversible.
+        </p>
+      </div>
+      <button type="button" onclick="confirmDeleteSeekerAccount()" class="btn btn-sm bg-rose hover:bg-rose/80 text-white font-bold inline-flex items-center gap-1.5 px-4 py-2 rounded-xl">
+        <i data-lucide="trash-2" class="w-4 h-4"></i> Delete Account
+      </button>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="delete-seeker-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy/80 backdrop-blur-md" style="display:none" role="dialog" aria-modal="true">
+    <div class="bg-[#0D153B] border border-rose/30 rounded-2xl w-full max-w-md p-6 shadow-2xl text-center space-y-4">
+      <div class="w-12 h-12 rounded-full bg-rose/15 text-rose mx-auto flex items-center justify-center">
+        <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+      </div>
+      <div>
+        <h4 class="font-display font-bold text-lg text-white">Delete Seeker Account?</h4>
+        <p class="text-xs text-cream/65 mt-1">This will permanently delete your profile, resume files, and all job applications.</p>
+        <p class="text-[11px] text-rose/80 mt-2 font-semibold">This action cannot be undone.</p>
+      </div>
+      <div class="flex gap-3 justify-center pt-2">
+        <button type="button" onclick="closeDeleteSeekerModal()" class="btn btn-outline btn-sm flex-1">Cancel</button>
+        <button type="button" id="btn-confirm-delete-seeker" class="btn btn-sm flex-1 bg-rose hover:bg-rose/80 text-white font-bold">Yes, Delete Account</button>
+      </div>
+    </div>
+  </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
+  // Seeker Account Deletion
+  const seekerDeleteModal = document.getElementById('delete-seeker-modal');
+  window.confirmDeleteSeekerAccount = function() {
+    seekerDeleteModal.style.display = 'flex';
+    if (window.lucide) window.lucide.createIcons();
+  };
+  window.closeDeleteSeekerModal = function() {
+    seekerDeleteModal.style.display = 'none';
+  };
+  const confirmSeekerDeleteBtn = document.getElementById('btn-confirm-delete-seeker');
+  if (confirmSeekerDeleteBtn) {
+    confirmSeekerDeleteBtn.addEventListener('click', async () => {
+      confirmSeekerDeleteBtn.disabled = true;
+      confirmSeekerDeleteBtn.textContent = 'Deleting...';
+      try {
+        const resp = await fetch('/api/seeker/delete-account', { method: 'POST' });
+        const res = await resp.json();
+        if (res.ok) {
+          window.location.href = res.redirect || '/';
+        } else {
+          alert(res.error || 'Failed to delete account.');
+        }
+      } catch (err) {
+        alert('Network error while deleting account.');
+      } finally {
+        confirmSeekerDeleteBtn.disabled = false;
+        confirmSeekerDeleteBtn.textContent = 'Yes, Delete Account';
+      }
+    });
+  }
   // "Add another" for education / experience: show the first empty row, reveal more on demand.
   document.querySelectorAll('[data-repeat-form]').forEach((form) => {
     const rows = [...form.querySelectorAll('[data-repeat-row]')];

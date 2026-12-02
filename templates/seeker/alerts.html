@@ -18,11 +18,7 @@
           </div>
           <div>
             <label class="text-sm font-medium text-navy block mb-1">Preferred Location</label>
-            <select id="alert-location" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5">
-              {% for loc in locations %}
-              <option value="{{ loc }}" {% if profile.location == loc or profile.pref_location == loc %}selected{% endif %}>{{ loc }}</option>
-              {% endfor %}
-            </select>
+            <input id="alert-location" data-geo-search class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5" value="{{ profile.pref_location or profile.location }}" placeholder="Type a city or country, e.g. Hyd, Mel, Berlin">
           </div>
           <div>
             <label class="text-sm font-medium text-navy block mb-1">Industry</label>
@@ -61,7 +57,7 @@
         {% for m in matching_alerts %}
         <li class="p-3.5 rounded-xl border border-grey-line bg-white flex items-center justify-between gap-4">
           <div class="flex items-center gap-3 min-w-0">
-            <span class="w-10 h-10 rounded-xl flex items-center justify-center text-white text-xs font-bold shrink-0" {{ ('style="background:' ~ m.job.company_color ~ '"')|safe }}>{{ m.job.company_initials }}</span>
+            <span class="w-10 h-10 rounded-xl flex items-center justify-center text-white text-xs font-bold shrink-0" data-bg="{{ m.job.company_color }}">{{ m.job.company_initials }}</span>
             <div class="min-w-0">
               <a href="{{ url_for('job_details', job_id=m.job.id) }}" class="font-bold text-navy hover:text-indigo text-sm block truncate">{{ m.job.title }}</a>
               <p class="text-xs text-ink/60">{{ m.job.company }} · {{ m.job.location }} · {{ m.reason }}</p>
@@ -82,7 +78,7 @@
           <span class="icon-badge icon-badge-mint w-9 h-9"><i data-lucide="bell" class="w-4 h-4"></i></span>
           <div>
             <p class="font-medium text-sm text-navy" id="display-headline">{{ profile.headline or 'General Tech Roles' }}</p>
-            <p class="text-xs text-ink/50" id="display-loc">{{ profile.pref_location or profile.location or 'All Australia' }} · Daily Dashboard Digest</p>
+            <p class="text-xs text-ink/50" id="display-loc">{{ profile.pref_location or profile.location or 'Anywhere in the world' }} · Daily Dashboard Digest</p>
           </div>
         </div>
         <span class="chip chip-mint text-xs">Active</span>

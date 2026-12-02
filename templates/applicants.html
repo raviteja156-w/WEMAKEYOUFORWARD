@@ -43,6 +43,7 @@
             <button class="btn btn-accent btn-sm !py-1.5" data-move-candidate="{{ c.id }}" data-target-stage="Hired">Mark Hired</button>
             {% endif %}
             <button class="btn btn-ghost btn-sm !py-1.5" data-contact-candidate="{{ c.name }}">Contact</button>
+            <button class="btn btn-ghost btn-sm !py-1.5 text-rose" data-delete-application="{{ c.id }}" title="Permanently delete this application"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
           </div>
         </div>
         {% endfor %}
@@ -73,6 +74,24 @@
   document.addEventListener('click', function(e) {
     const vp = e.target.closest('[data-view-profile]');
     if (vp && window.viewProfile) { e.preventDefault(); window.viewProfile(Number(vp.getAttribute('data-view-profile'))); return; }
+    const del = e.target.closest('[data-delete-application]');
+    if (del) {
+      e.preventDefault();
+      const id = del.getAttribute('data-delete-application');
+      if (!confirm('Permanently delete this application? This cannot be undone.')) return;
+      fetch('/api/employer/applications/' + id + '/delete', { method: 'POST', credentials: 'same-origin' })
+        .then((r) => r.json()).then((res) => {
+          if (!res.ok) { alert(res.error || 'Could not delete the application.'); return; }
+          const card = document.querySelector('[data-candidate-card="' + id + '"]');
+          const stage = card && card.getAttribute('data-stage');
+          card && card.remove();
+          const chip = stage && document.querySelector('[data-column-count="' + stage + '"]');
+          if (chip) chip.textContent = Math.max(0, Number(chip.textContent) - 1);
+          window.JOBFLEX_CANDIDATES = (window.JOBFLEX_CANDIDATES || []).filter((c) => String(c.id) !== String(id));
+          if (typeof showToast === 'function') showToast('Application deleted.', { icon: 'trash-2' });
+        }).catch(() => alert('Network error while deleting the application.'));
+      return;
+    }
     const mc = e.target.closest('[data-move-candidate]');
     if (mc && window.moveStage) { e.preventDefault(); window.moveStage(Number(mc.getAttribute('data-move-candidate')), mc.getAttribute('data-target-stage')); return; }
     const cc = e.target.closest('[data-contact-candidate]');

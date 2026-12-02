@@ -8,26 +8,23 @@
   <div id="checkout-form-state" class="grid md:grid-cols-[1fr_320px] gap-8">
     <div class="card p-6 md:p-8">
       <h1 class="font-display text-xl font-bold text-navy mb-6">Payment details</h1>
-      <div class="grid sm:grid-cols-2 gap-4">
-        <div class="sm:col-span-2">
-          <label class="text-sm font-medium text-navy block mb-1.5">Name on card</label>
-          <input type="text" placeholder="Jamie Carter" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
-        </div>
-        <div class="sm:col-span-2">
-          <label class="text-sm font-medium text-navy block mb-1.5">Card number</label>
-          <input type="text" placeholder="4242 4242 4242 4242" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
-        </div>
+      <div class="rounded-xl border border-grey-line p-5 flex items-start gap-3">
+        <span class="w-10 h-10 rounded-xl bg-indigo/10 flex items-center justify-center shrink-0"><i data-lucide="shield-check" class="w-5 h-5 text-indigo"></i></span>
         <div>
-          <label class="text-sm font-medium text-navy block mb-1.5">Expiry</label>
-          <input type="text" placeholder="MM/YY" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
-        </div>
-        <div>
-          <label class="text-sm font-medium text-navy block mb-1.5">CVV</label>
-          <input type="text" placeholder="123" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
+          {% if stripe_enabled %}
+          <p class="text-sm font-semibold text-navy">Secure payment with Stripe</p>
+          <p class="text-xs text-ink/55 mt-1 leading-relaxed">You'll be taken to Stripe's secure checkout to pay by card, Apple Pay or Google Pay. Your card details are entered on Stripe only and never reach JOBFLEX. Your job goes live as soon as the payment is confirmed.</p>
+          {% else %}
+          <p class="text-sm font-semibold text-navy">Demo checkout</p>
+          <p class="text-xs text-ink/55 mt-1 leading-relaxed">Online payments are not switched on for this server yet, so no payment is taken - your job is published straight away.</p>
+          {% endif %}
         </div>
       </div>
-      <p class="text-xs text-ink/40 mt-5 flex items-center gap-1.5"><i data-lucide="lock" class="w-3.5 h-3.5"></i>Simulated checkout for demo purposes. No real payment is processed.</p>
-      <button id="checkout-publish-btn" data-package="{{ package.id }}" class="btn btn-accent w-full mt-6">Publish Job — ${{ package.price }}</button>
+      {% if cancelled %}<p class="text-xs text-rose mt-4">Payment cancelled - you have not been charged.</p>{% endif %}
+      {% if draft %}<p class="text-xs text-ink/50 mt-4">Publishing: <strong class="text-navy">{{ draft.title }}</strong></p>{% endif %}
+      {% set pay_label = ('Pay securely — $' ~ package.price ~ ' ' ~ currency_label) if stripe_enabled else ('Publish Job — $' ~ package.price) %}
+      <button id="checkout-publish-btn" data-package="{{ package.id }}" data-job="{{ draft.job_id if draft else '' }}" data-label="{{ pay_label }}" class="btn btn-accent w-full mt-6"{% if not draft %} disabled title="Create a job first"{% endif %}>{{ pay_label }}</button>
+      {% if not draft %}<p class="text-xs text-ink/50 mt-2">You have no draft job yet. <a href="{{ url_for('post_job') }}" class="text-indigo underline">Post a job</a> first.</p>{% endif %}
     </div>
 
     <div class="card p-6 h-fit">
@@ -42,7 +39,7 @@
       </div>
       <div class="border-t border-grey-line pt-4 flex items-center justify-between">
         <span class="font-display font-semibold text-navy">Total</span>
-        <span class="font-display font-bold text-lg text-navy">${{ package.price }} AUD</span>
+        <span class="font-display font-bold text-lg text-navy">${{ package.price }} {{ currency_label }}</span>
       </div>
     </div>
   </div>

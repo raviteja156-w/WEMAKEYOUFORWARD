@@ -11,8 +11,18 @@ services:
         value: 3.12.3
       - key: SECRET_KEY            # signs session cookies + reset links
         generateValue: true
+      - key: DATA_ENCRYPTION_KEY   # encrypts personal data in the database. BACK THIS UP - data is unreadable without it
+        generateValue: true
       - key: SESSION_COOKIE_SECURE # cookies only over https
         value: "1"
+      - key: LOCATION_SCOPE        # default location scope until the admin changes it: AU (Australia only) or WORLD
+        value: AU
+      # --- Stripe (add the secret values in the Render dashboard, never in this file) ---
+      # STRIPE_SECRET_KEY        sk_live_... / sk_test_...
+      # STRIPE_WEBHOOK_SECRET    whsec_...   (Stripe Dashboard -> Developers -> Webhooks -> endpoint https://<your-domain>/stripe/webhook)
+      # STRIPE_CURRENCY          aud (default) / usd / inr ...
+      # SEEKER_PREMIUM_PRICE     19 (default)
+      # PUBLIC_BASE_URL          https://<your-domain>   (used for Stripe success/cancel links)
       # --- Optional ---------------------------------------------------------
       # Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your hosting provider dashboard.
       # SUPABASE_ANON_KEY is optional for this server-side data layer.

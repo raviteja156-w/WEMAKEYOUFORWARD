@@ -5,6 +5,7 @@ import logging
 from functools import lru_cache
 from flask import current_app
 from supabase import create_client, Client
+import encryption as enc
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def _one(table, **filters):
         q = get_db().table(table).select("*")
         for k, v in filters.items(): q = q.eq(k, v)
         rows = q.limit(1).execute().data or []
-        return rows[0] if rows else None
+        return enc.decrypt_row(table, rows[0]) if rows else None
     except Exception as exc:
         log.warning("Supabase query on %s failed: %s", table, exc)
         return None
@@ -78,6 +79,6 @@ def get_company(employer_id):
 
 def save_company(employer_id, c):
     client = get_db()
-    payload = {**c, "employer_id": employer_id, "is_registered": bool(c.get("is_registered", True))}
+    payload = enc.encrypt_row("companies", {**c, "employer_id": employer_id, "is_registered": bool(c.get("is_registered", True))})
     client.table("companies").upsert(payload, on_conflict="employer_id").execute()
     client.table("employers").update({"onboarding_complete": True}).eq("id", employer_id).execute()

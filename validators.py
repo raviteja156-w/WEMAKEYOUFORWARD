@@ -4,29 +4,46 @@ Pure functions — no Flask imports — so they are easy to unit test.
 """
 import re
 
-# ISO code, display name, international dial code. Australia first (primary market).
-COUNTRIES = [
-    {"code": "AU", "name": "Australia", "dial": "61"},
-    {"code": "NZ", "name": "New Zealand", "dial": "64"},
-    {"code": "IN", "name": "India", "dial": "91"},
-    {"code": "GB", "name": "United Kingdom", "dial": "44"},
-    {"code": "US", "name": "United States", "dial": "1"},
-    {"code": "CA", "name": "Canada", "dial": "1"},
-    {"code": "SG", "name": "Singapore", "dial": "65"},
-    {"code": "HK", "name": "Hong Kong", "dial": "852"},
-    {"code": "JP", "name": "Japan", "dial": "81"},
-    {"code": "MY", "name": "Malaysia", "dial": "60"},
-    {"code": "ID", "name": "Indonesia", "dial": "62"},
-    {"code": "PH", "name": "Philippines", "dial": "63"},
-    {"code": "IE", "name": "Ireland", "dial": "353"},
-    {"code": "DE", "name": "Germany", "dial": "49"},
-    {"code": "FR", "name": "France", "dial": "33"},
-    {"code": "ZA", "name": "South Africa", "dial": "27"},
-    {"code": "AE", "name": "United Arab Emirates", "dial": "971"},
+# ISO code, display name, international dial code - every country, with popular markets first.
+_PINNED = ["AU", "IN", "US", "GB", "CA", "NZ", "SG", "AE", "DE", "FR", "IE", "ZA"]
+_FALLBACK = [
+    {"code": "AU", "name": "Australia", "dial": "61"}, {"code": "IN", "name": "India", "dial": "91"},
+    {"code": "US", "name": "United States", "dial": "1"}, {"code": "GB", "name": "United Kingdom", "dial": "44"},
 ]
+
+
+def _load_countries():
+    import json, os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "geo", "countries.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rows = [{"code": c["c"], "name": c["n"], "dial": c["d"]} for c in json.load(fh) if c.get("d")]
+    except (OSError, ValueError):
+        return list(_FALLBACK)
+    pinned = [next(r for r in rows if r["code"] == code) for code in _PINNED if any(r["code"] == code for r in rows)]
+    return pinned + sorted((r for r in rows if r["code"] not in _PINNED), key=lambda r: r["name"])
+
+
+COUNTRIES = _load_countries()
 COUNTRY_BY_CODE = {c["code"]: c for c in COUNTRIES}
 
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$")
+
+
+def sanitize_html(value):
+    """Strip or neutralize executable scripts, event handlers, and javascript: protocols."""
+    if not value:
+        return ""
+    text = str(value)
+    text = re.sub(r"<\s*script[^>]*>.*?<\s*/\s*script\s*>", "", text, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"<\s*script[^>]*>", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"<\s*iframe[^>]*>.*?<\s*/\s*iframe\s*>", "", text, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"<\s*iframe[^>]*>", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bon\w+\s*=\s*['\"][^'\"]*['\"]", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bon\w+\s*=\s*[^\s>]+", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"javascript\s*:", "blocked-js:", text, flags=re.IGNORECASE)
+    return text
+
 
 
 def normalise_email(value):
@@ -89,7 +106,7 @@ def normalise_phone(country_code, value):
     if country_code == "AU":
         if len(digits) != 9 or digits[0] not in "23478":
             return "", "Enter a valid Australian number, like 412 345 678."
-    elif not 6 <= len(digits) <= 12:
+    elif not 6 <= len(digits) <= 14:
         return "", "Enter a valid phone number."
     return digits, None
 

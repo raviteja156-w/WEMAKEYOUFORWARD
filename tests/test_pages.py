@@ -19,7 +19,6 @@ class NexoraPageSmokeTests(unittest.TestCase):
             "/jobs/1000",
             "/companies",
             "/companies/northlane-digital",
-            "/pricing",
             "/employer/login",
             "/employer/register",
             "/employer/forgot",

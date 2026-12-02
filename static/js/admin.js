@@ -31,6 +31,24 @@
   document.querySelector('.moderation-tab.active')?.classList.add('bg-white', 'shadow-sm', 'text-navy');
 
   window.moderate = async function (jobId, action) {
+    if (action === 'delete') {
+      if (!confirm('Are you sure you want to permanently delete this job posting? This will remove all associated applications.')) return;
+      try {
+        const resp = await fetch(`/api/admin/jobs/${jobId}/delete`, { method: 'POST' });
+        const res = await resp.json();
+        if (res.ok) {
+          document.querySelector(`[data-job-row="${jobId}"]`)?.remove();
+          document.querySelector(`[data-job-row-mobile="${jobId}"]`)?.remove();
+          if (typeof showToast === 'function') showToast('Job permanently deleted.', { icon: 'trash-2' });
+        } else {
+          alert(res.error || 'Failed to delete job.');
+        }
+      } catch (err) {
+        alert('Network error while deleting job.');
+      }
+      return;
+    }
+
     const labelMap = { approve: 'Approved', reject: 'Rejected', review: 'Review', suspend: 'Suspended' };
     const newStatus = labelMap[action];
     try {
@@ -50,7 +68,43 @@
       el.textContent = newStatus;
     });
     applyFilter();
-    showToast(`Job marked as ${newStatus.toLowerCase()}.`, { icon: 'shield-check' });
+    if (typeof showToast === 'function') showToast(`Job marked as ${newStatus.toLowerCase()}.`, { icon: 'shield-check' });
+  };
+
+  window.adminDeleteUser = async function(userType, userId, email) {
+    if (!confirm(`Are you sure you want to permanently delete ${userType} account (${email})? All data and associated listings will be removed.`)) return;
+    try {
+      const resp = await fetch(`/api/admin/users/${userType}/${userId}/delete`, { method: 'POST' });
+      const res = await resp.json();
+      if (res.ok) {
+        document.querySelector(`[data-user-row="${userType}-${userId}"]`)?.remove();
+        if (typeof showToast === 'function') showToast(`${userType.toUpperCase()} account deleted.`, { icon: 'trash-2' });
+      } else {
+        alert(res.error || 'Failed to delete account.');
+      }
+    } catch (err) {
+      alert('Network error while deleting account.');
+    }
+  };
+
+  window.adminDeleteApplication = async function (id) {
+    if (!confirm('Permanently delete this application? The applicant and employer will no longer see it. This cannot be undone.')) return;
+    try {
+      const res = await (await fetch(`/api/admin/applications/${id}/delete`, { method: 'POST' })).json();
+      if (res.ok) {
+        document.querySelector(`[data-application-row="${id}"]`)?.remove();
+        if (typeof showToast === 'function') showToast('Application deleted.', { icon: 'trash-2' });
+      } else alert(res.error || 'Failed to delete application.');
+    } catch (err) { alert('Network error while deleting application.'); }
+  };
+
+  window.adminDeleteResume = async function (seekerId, email) {
+    if (!confirm(`Delete the stored resume content for ${email}? Their account stays active. This cannot be undone.`)) return;
+    try {
+      const res = await (await fetch(`/api/admin/users/seeker/${seekerId}/resume/delete`, { method: 'POST' })).json();
+      if (res.ok) { if (typeof showToast === 'function') showToast('Resume content deleted.', { icon: 'file-x' }); }
+      else alert(res.error || res.message || 'Failed to delete resume.');
+    } catch (err) { alert('Network error while deleting resume.'); }
   };
 
   window.resolveReport = async function (id) {
@@ -87,4 +141,35 @@
   });
 
   applyFilter();
+})();
+
+
+// Location search scope (Australia only / Worldwide)
+(function () {
+  const card = document.getElementById('location-scope-card');
+  if (!card) return;
+  const buttons = card.querySelectorAll('[data-scope]');
+  const paint = (scope) => buttons.forEach((b) => {
+    const on = b.dataset.scope === scope;
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+    b.classList.toggle('bg-indigo', on); b.classList.toggle('text-white', on);
+    b.classList.toggle('text-ink/60', !on);
+  });
+  buttons.forEach((b) => b.addEventListener('click', async () => {
+    if (b.getAttribute('aria-checked') === 'true') return;
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    buttons.forEach((x) => { x.disabled = true; });
+    try {
+      const res = await fetch('/api/admin/settings/location-scope', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': meta ? meta.content : '' },
+        body: JSON.stringify({ scope: b.dataset.scope }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not save the setting.');
+      paint(data.scope);
+      if (typeof showToast === 'function') showToast(data.scope === 'WORLD' ? 'Locations are now worldwide.' : 'Locations are now limited to Australia.', { icon: 'globe-2' });
+    } catch (e) { alert(e.message); }
+    buttons.forEach((x) => { x.disabled = false; });
+  }));
 })();

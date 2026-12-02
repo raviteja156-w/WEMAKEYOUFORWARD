@@ -15,7 +15,7 @@ DEFAULT_MODEL = "openai/gpt-oss-120b"
 FALLBACK_MODEL = "qwen/qwen3.8-27b"
 
 
-def get_api_key():
+def get_api_key(): 
     return (os.environ.get("GROQ_API_KEY") or "").strip()
 
 
@@ -156,7 +156,7 @@ def generate_92_ats_resume(raw_resume_text, target_role="Senior Full Stack Engin
     user_prompt = f"""Target Role: {target_role or 'Software Engineer'}
 Candidate Name: {user_info.get('full_name') if user_info else 'Candidate'}
 Candidate Email: {user_info.get('email') if user_info else 'candidate@email.com'}
-Candidate Location: {user_info.get('location') if user_info else 'Australia'}
+Candidate Location: {user_info.get('location') if user_info else 'Not specified'}
 
 Original Resume Content:
 ---

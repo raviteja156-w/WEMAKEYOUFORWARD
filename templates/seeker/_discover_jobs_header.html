@@ -1,12 +1,12 @@
 <header class="nx-apps-topbar nx-discover-topbar">
   <a class="nx-apps-brand" href="/" aria-label="JOBFLEX home">
-    <img src="{{ url_for('static', filename='images/jobflex-logo-horizontal.png') }}" alt="JOBFLEX" class="h-9 w-auto max-w-[160px] object-contain">
+    <img src="{{ url_for('static', filename='images/jobflex-logo-horizontal.png') }}" alt="JOBFLEX" class="h-12 w-auto max-w-[215px] object-contain">
   </a>
   <form class="nx-apps-global-search nx-discover-global-search" id="nx-discover-global-form" action="/jobs" method="get">
     <i data-lucide="search"></i>
     <input id="nx-discover-global-query" type="search" name="q" aria-label="Search jobs, companies, or skills" placeholder="Search jobs, companies, or skills (e.g. Python, Software Engineer)">
   </form>
-  <button class="nx-apps-location" type="button" aria-label="Selected location"><i data-lucide="map-pin"></i><span>Australia</span><i data-lucide="chevron-down" class="nx-apps-chev"></i></button>
+  <button class="nx-apps-location" type="button" aria-label="Selected location"><i data-lucide="map-pin"></i><span>Worldwide</span><i data-lucide="chevron-down" class="nx-apps-chev"></i></button>
   <button class="nx-apps-top-icon" type="button" aria-label="Notifications" onclick="window.showToast ? showToast('You have no new notifications.', {icon:'bell'}) : null"><i data-lucide="bell"></i><span class="nx-apps-notification-dot">1</span></button>
   {% if seeker_user %}
   <a class="nx-apps-user" href="/seeker/profile" aria-label="Career Profile">
@@ -45,7 +45,7 @@
   </nav>
   <div class="nx-apps-premium-card">
     <div class="nx-apps-premium-title"><span class="nx-apps-crown"><i data-lucide="crown"></i></span><strong>Go Premium</strong></div>
-    <p>Unlock more opportunities and personalised insights for your Australian career.</p>
+    <p>Unlock more opportunities and personalised insights for your career.</p>
     <ul><li><i data-lucide="check-circle-2"></i>Exclusive job listings</li><li><i data-lucide="check-circle-2"></i>Advanced filters</li><li><i data-lucide="check-circle-2"></i>AI resume analysis</li><li><i data-lucide="check-circle-2"></i>Priority support</li></ul>
     <a href="/seeker/upgrade" class="nx-apps-premium-button">View Plans <i data-lucide="arrow-right"></i></a>
   </div>

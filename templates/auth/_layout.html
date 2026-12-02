@@ -14,8 +14,9 @@
     <div class="auth-art" aria-hidden="true">{% include "auth/_skyline.html" %}</div>
     {% endblock %}
     <a href="{{ url_for('index') }}" class="auth-logo mb-6 group inline-block" aria-label="JOBFLEX home">
-      <img src="{{ url_for('static', filename='images/jobflex-logo-horizontal.png') }}" alt="JOBFLEX" class="h-10 w-auto max-w-[190px] object-contain transition-transform duration-200 group-hover:scale-[1.03]">
+      <img src="{{ url_for('static', filename='images/jobflex-logo-horizontal.png') }}" alt="JOBFLEX" class="h-[4.5rem] w-auto max-w-[300px] object-contain transition-transform duration-200 group-hover:scale-[1.03]">
     </a>
+    <p class="text-[12.5px] uppercase tracking-[.22em] text-cream/75 font-bold -mt-3 mb-5">Your next career awaits</p>
     <div class="auth-card">{% block card %}{% endblock %}</div>
   </div>
 </div>
