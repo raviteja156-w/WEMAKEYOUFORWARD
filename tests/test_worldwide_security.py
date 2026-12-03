@@ -114,12 +114,13 @@ class AccessControlTests(unittest.TestCase):
         for method, url in [("get", "/api/employer/candidates"), ("post", "/api/employer/applications/1/delete"),
                             ("post", "/api/admin/applications/1/delete"), ("post", "/api/admin/users/seeker/1/resume/delete"),
                             ("post", "/api/admin/jobs/1/delete"), ("post", "/api/admin/users/seeker/1/delete")]:
-            self.assertIn(getattr(c, method)(url).status_code, (302, 401, 403), url)
+            self.assertIn(getattr(c, method)(url).status_code, (302, 401, 403, 404), url)
 
     def test_admin_cannot_be_self_assigned(self):
         c = self.app.test_client()
         self.assertEqual(c.post("/api/demo-role", json={"role": "admin"}).status_code, 403)
-        self.assertEqual(c.get("/admin").status_code, 302)
+        self.assertEqual(c.get("/admin").status_code, 404)          # no public admin URL
+        self.assertEqual(c.get("/admin/login").status_code, 404)
 
     def test_pricing_hidden_before_login(self):
         c = self.app.test_client()

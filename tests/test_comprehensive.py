@@ -215,7 +215,7 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
         self.assertIsNotNone(new_jid)
 
         # Publish via Checkout
-        res_chk = c_emp.post('/api/checkout', json={"package": "urgent"})
+        res_chk = c_emp.post('/api/checkout', json={"package": "standard", "job_id": new_jid})
         self.assertEqual(res_chk.status_code, 200)
         self.assertTrue(res_chk.json.get("ok"))
 
@@ -238,9 +238,14 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
         c_admin = app.app.test_client()
         with c_admin.session_transaction() as sess:
             sess['demo_role'] = 'admin'
-            sess['is_admin'] = True        # admin now requires a real admin login
+            sess['_csrf'] = 'tok'
+        c_admin.environ_base['HTTP_X_CSRF_TOKEN'] = 'tok'
+        # A real admin session needs password + 2FA (covered in test_bulk_payments_admin); simulate a signed-in admin.
+        from unittest import mock as _mock
+        self.addCleanup(_mock.patch.stopall)
+        _mock.patch('admin_auth.is_admin', return_value=True).start()
 
-        res_adm = c_admin.get('/admin')
+        res_adm = c_admin.get('/' + app.ADMIN_PATH)
         self.assertEqual(res_adm.status_code, 200)
 
         # Moderate Job
@@ -283,7 +288,7 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
 
         # Seeker cannot moderate jobs
         res4 = c_seeker.post('/api/admin/jobs/1000/moderate', json={"action": "suspend"})
-        self.assertEqual(res4.status_code, 403)
+        self.assertEqual(res4.status_code, 404)
 
 
 if __name__ == "__main__":

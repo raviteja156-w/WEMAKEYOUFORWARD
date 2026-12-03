@@ -11,7 +11,7 @@
 
   <!-- Stepper -->
   <div class="flex items-center mb-9" id="wizard-stepper">
-    {% for step in ['Job Details', 'Preferences', 'Advertisement', 'Payment'] %}
+    {% for step in ['Job Details', 'Preferences', 'Review', 'Payment'] %}
     <div class="flex items-center {{ '' if loop.last else 'flex-1' }}">
       <div class="flex flex-col items-center gap-2" data-step-indicator="{{ loop.index }}">
         <div class="w-8 h-8 rounded-full border-2 border-white/20 flex items-center justify-center font-display font-bold text-xs text-cream/40 step-circle">{{ loop.index }}</div>
@@ -92,21 +92,15 @@
 
     <!-- STEP 3 -->
     <div data-step="3" class="hidden">
-      <h2 class="font-display font-semibold text-lg text-navy mb-1">Choose your advertisement package</h2>
-      <p class="text-sm text-ink/50 mb-5">Pay once. Keep your job live for 30 days.</p>
-      <div class="grid sm:grid-cols-2 gap-4" id="package-picker">
-        {% for p in [{'id':'basic','name':'Basic','price':19},{'id':'featured','name':'Featured','price':39},{'id':'urgent','name':'Urgent','price':69},{'id':'premium','name':'Premium','price':129}] %}
-        <label class="border-2 border-grey-line rounded-2xl p-4 cursor-pointer flex items-start justify-between package-option" data-package="{{ p.id }}">
-          <div>
-            <p class="font-display font-semibold text-navy">{{ p.name }}</p>
-            <p class="text-xs text-ink/50 mt-0.5">30 days live</p>
-          </div>
-          <div class="text-right">
-            <p class="font-display font-bold text-navy">${{ p.price }}</p>
-            <input type="radio" name="package" value="{{ p.id }}" class="mt-2 accent-indigo" {{ 'checked' if p.id=='featured' else '' }}>
-          </div>
-        </label>
-        {% endfor %}
+      <h2 class="font-display font-semibold text-lg text-navy mb-1">Review your job</h2>
+      <p class="text-sm text-ink/50 mb-5">Check the details below. Use Back to change anything before you pay.</p>
+      <dl id="review-summary" class="grid grid-cols-[140px_1fr] gap-x-4 gap-y-2 text-sm"></dl>
+      <div class="mt-6 rounded-2xl border-2 border-indigo bg-indigo/5 p-4 flex items-center justify-between">
+        <div>
+          <p class="font-display font-semibold text-navy">Job post</p>
+          <p class="text-xs text-ink/50 mt-0.5">Live for 30 days &middot; charged per job, every time you post</p>
+        </div>
+        <p class="font-display font-bold text-navy">A${{ job_price }} <span class="text-xs font-normal text-ink/50">AUD</span></p>
       </div>
     </div>
 
@@ -115,7 +109,7 @@
       <h2 class="font-display font-semibold text-lg text-navy mb-5">Payment</h2>
       <div class="bg-cream-dim rounded-xl p-4 mb-5 flex items-center justify-between">
         <span class="text-sm text-ink/60">Total due today</span>
-        <span class="font-display font-bold text-lg text-navy" id="payment-total">$39</span>
+        <span class="font-display font-bold text-lg text-navy" id="payment-total">A${{ job_price }} AUD</span>
       </div>
       <div class="rounded-xl border border-grey-line p-5 flex items-start gap-3">
         <span class="w-10 h-10 rounded-xl bg-indigo/10 flex items-center justify-center shrink-0"><i data-lucide="shield-check" class="w-5 h-5 text-indigo"></i></span>
@@ -135,7 +129,7 @@
     <div class="flex items-center justify-between mt-8 pt-6 border-t border-grey-line">
       <button type="button" id="wizard-back" class="btn btn-outline">Back</button>
       <button type="button" id="wizard-next" class="btn btn-primary">Continue</button>
-      <button type="button" id="wizard-submit" class="btn btn-accent hidden">Publish Job</button>
+      <button type="button" id="wizard-submit" class="btn btn-accent hidden">{{ ('Pay A$' ~ job_price ~ ' & Publish') if stripe_enabled else 'Publish Job' }}</button>
     </div>
   </form>
 </div>

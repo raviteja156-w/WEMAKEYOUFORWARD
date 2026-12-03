@@ -223,15 +223,15 @@ tailwind.config = {
   <nav class="space-y-1">
     {{ side_link(url_for('jobs'), 'compass', 'Job Market', ep in ('jobs', 'job_details')) }}
     {{ side_link(url_for('companies'), 'building-2', 'Companies', ep in ('companies', 'company_jobs')) }}
-    {{ side_link(url_for('pricing'), 'gem', 'Pricing & Packages', ep == 'pricing') }}
+    {{ side_link(url_for('pricing'), 'gem', 'Pricing', ep == 'pricing') }}
     {{ side_link('#', 'receipt', 'Billing', False, "comingSoon('Billing')") }}
   </nav>
 
   <a href="{{ url_for('pricing') }}" class="nx-premium-card mt-5">
     <span class="nx-premium-crown"><i data-lucide="rocket" class="w-4 h-4"></i></span>
     <span class="min-w-0 flex-1">
-      <span class="block font-display font-bold text-sm text-white">Boost a listing</span>
-      <span class="block text-[11px] text-cream/60 leading-snug">Featured jobs get seen first by matching candidates.</span>
+      <span class="block font-display font-bold text-sm text-white">Post many jobs at once</span>
+      <span class="block text-[11px] text-cream/60 leading-snug">A$29 AUD per job. Bulk upload from Excel, Word or PDF.</span>
     </span>
     <i data-lucide="chevron-right" class="w-4 h-4 text-cream/40 shrink-0"></i>
   </a>
@@ -313,7 +313,7 @@ tailwind.config = {
           <a role="menuitem" href="{{ url_for('employer_dashboard') }}"><i data-lucide="layout-dashboard" class="w-4 h-4"></i>Overview</a>
           <a role="menuitem" href="{{ url_for('employer.setup') }}"><i data-lucide="building" class="w-4 h-4"></i>Company profile</a>
           <a role="menuitem" href="{{ url_for('post_job') }}"><i data-lucide="square-plus" class="w-4 h-4"></i>Post a job</a>
-          <a role="menuitem" href="{{ url_for('pricing') }}"><i data-lucide="gem" class="w-4 h-4"></i>Pricing &amp; packages</a>
+          <a role="menuitem" href="{{ url_for('pricing') }}"><i data-lucide="gem" class="w-4 h-4"></i>Pricing</a>
           <button type="button" role="menuitem" onclick="comingSoon('Account settings')"><i data-lucide="settings" class="w-4 h-4"></i>Account settings</button>
           <button type="button" role="menuitem" onclick="comingSoon('Invoice history')"><i data-lucide="receipt" class="w-4 h-4"></i>Invoice history</button>
           <button type="button" role="menuitem" onclick="comingSoon('Contact us')"><i data-lucide="life-buoy" class="w-4 h-4"></i>Contact us</button>

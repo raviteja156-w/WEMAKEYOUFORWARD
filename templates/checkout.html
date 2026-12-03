@@ -22,7 +22,7 @@
       </div>
       {% if cancelled %}<p class="text-xs text-rose mt-4">Payment cancelled - you have not been charged.</p>{% endif %}
       {% if draft %}<p class="text-xs text-ink/50 mt-4">Publishing: <strong class="text-navy">{{ draft.title }}</strong></p>{% endif %}
-      {% set pay_label = ('Pay securely — $' ~ package.price ~ ' ' ~ currency_label) if stripe_enabled else ('Publish Job — $' ~ package.price) %}
+      {% set pay_label = ('Pay securely — A$' ~ package.price ~ ' AUD') if stripe_enabled else ('Publish Job — A$' ~ package.price) %}
       <button id="checkout-publish-btn" data-package="{{ package.id }}" data-job="{{ draft.job_id if draft else '' }}" data-label="{{ pay_label }}" class="btn btn-accent w-full mt-6"{% if not draft %} disabled title="Create a job first"{% endif %}>{{ pay_label }}</button>
       {% if not draft %}<p class="text-xs text-ink/50 mt-2">You have no draft job yet. <a href="{{ url_for('post_job') }}" class="text-indigo underline">Post a job</a> first.</p>{% endif %}
     </div>
@@ -30,8 +30,8 @@
     <div class="card p-6 h-fit">
       <h2 class="font-display font-semibold text-navy mb-4">Order summary</h2>
       <div class="flex items-center justify-between text-sm mb-2">
-        <span class="text-ink/60">{{ package.name }} Job Ad</span>
-        <span class="font-medium text-navy">${{ package.price }}</span>
+        <span class="text-ink/60">Job post (1 job)</span>
+        <span class="font-medium text-navy">A${{ package.price }}</span>
       </div>
       <div class="flex items-center justify-between text-sm mb-4">
         <span class="text-ink/60">Duration</span>
@@ -39,7 +39,7 @@
       </div>
       <div class="border-t border-grey-line pt-4 flex items-center justify-between">
         <span class="font-display font-semibold text-navy">Total</span>
-        <span class="font-display font-bold text-lg text-navy">${{ package.price }} {{ currency_label }}</span>
+        <span class="font-display font-bold text-lg text-navy">A${{ package.price }} AUD</span>
       </div>
     </div>
   </div>
@@ -49,7 +49,7 @@
       <i data-lucide="check-circle-2" class="w-7 h-7" style="color:#0E7A64"></i>
     </div>
     <h3 class="font-display font-semibold text-lg text-navy">Your job is live.</h3>
-    <p class="text-sm text-ink/60 mt-1.5">Your {{ package.name.lower() }} listing is now visible to candidates for the next 30 days.</p>
+    <p class="text-sm text-ink/60 mt-1.5">Your listing is now visible to candidates for the next 30 days.</p>
     <a href="/dashboard/employer" class="btn btn-primary mt-6">Go to Dashboard</a>
   </div>
 </div>

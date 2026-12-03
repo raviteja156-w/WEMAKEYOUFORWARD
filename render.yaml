@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --workers 1 --threads 4 --bind 0.0.0.0:$PORT
+    startCommand: gunicorn app:app --worker-class gthread --workers ${WEB_CONCURRENCY:-4} --threads 8 --timeout 60 --keep-alive 5 --max-requests 2000 --max-requests-jitter 200 --bind 0.0.0.0:$PORT
     healthCheckPath: /
     envVars:
       - key: PYTHON_VERSION
@@ -15,6 +15,8 @@ services:
         generateValue: true
       - key: SESSION_COOKIE_SECURE # cookies only over https
         value: "1"
+      - key: WEB_CONCURRENCY       # worker processes. 4 handled 500 simultaneous users in the load test (tools/load_test.py)
+        value: "4"
       - key: LOCATION_SCOPE        # default location scope until the admin changes it: AU (Australia only) or WORLD
         value: AU
       # --- Stripe (add the secret values in the Render dashboard, never in this file) ---
@@ -23,6 +25,11 @@ services:
       # STRIPE_CURRENCY          aud (default) / usd / inr ...
       # SEEKER_PREMIUM_PRICE     19 (default)
       # PUBLIC_BASE_URL          https://<your-domain>   (used for Stripe success/cancel links)
+      # --- Admin (secret URL + mandatory 2FA). Create values with: flask --app app admin-setup ---
+      # ADMIN_URL_PATH           long random path, e.g. ops-<32 random letters/digits>  (flask --app app admin-url prints it)
+      # ADMIN_EMAIL / ADMIN_PASSWORD_HASH / ADMIN_TOTP_SECRET    or ADMIN_ACCOUNTS (JSON list) for several admins
+      # ADMIN_ALLOWED_IPS        optional comma-separated allow-list for the admin URL
+      # JOB_POST_PRICE           29 (AUD per job, default)
       # --- Optional ---------------------------------------------------------
       # Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your hosting provider dashboard.
       # SUPABASE_ANON_KEY is optional for this server-side data layer.

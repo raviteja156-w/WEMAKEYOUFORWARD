@@ -15,7 +15,7 @@ import settings_store
 
 def _session(**over):
     cs = {"id": "cs_test_1", "payment_status": "paid", "status": "complete", "currency": "aud",
-          "amount_total": 3900, "metadata": {"kind": payments.KIND_JOB, "employer_id": "7", "job_id": "11", "package": "featured"}}
+          "amount_total": 2900, "metadata": {"kind": payments.KIND_JOB, "employer_id": "7", "job_id": "11", "package": "standard"}}
     cs.update(over)
     return cs
 
@@ -139,7 +139,7 @@ class AppSecurityTests(unittest.TestCase):
 
     def test_scope_api_is_admin_only(self):
         r = self.c.post("/api/admin/settings/location-scope", json={"scope": "WORLD"})
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.status_code, 404)        # admin APIs are invisible to non-admins
 
     def test_pricing_hidden_from_guests(self):
         r = self.c.get("/pricing")

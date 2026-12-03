@@ -1,12 +1,16 @@
 import hmac
+import json
+
+import click
 import os
 import secrets
+import time
 from datetime import date, timedelta
 
 from dotenv import load_dotenv
 load_dotenv()
 
-from flask import Flask, render_template, session, jsonify, request, redirect, url_for, send_file, flash
+from flask import Flask, abort, render_template, session, jsonify, request, redirect, url_for, send_file, flash
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import data
@@ -20,6 +24,7 @@ import chatbot
 import encryption
 import geo
 import payments
+import admin_auth
 import settings_store
 import validators as v
 import excel_service
@@ -41,6 +46,8 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE") == "1",
     PERMANENT_SESSION_LIFETIME=timedelta(days=7),
     MAX_CONTENT_LENGTH=16 * 1024 * 1024,
+    # Browsers may reuse CSS/JS/images for an hour instead of re-downloading them on every page.
+    SEND_FILE_MAX_AGE_DEFAULT=int(os.environ.get("STATIC_MAX_AGE", "3600")),
 )
 # Trust one proxy hop (Render, Heroku, nginx) so https URLs and client IPs are correct.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -65,13 +72,13 @@ app.register_blueprint(geo.bp)
 app.register_blueprint(payments.bp)
 
 
-DEMO_MODE = os.environ.get("JOBFLEX_DEMO_MODE") == "1"   # testing only: lets the demo switcher grant the admin role
+ADMIN_PATH = admin_auth.url_path()      # secret admin URL prefix (see admin_auth.py)
 
 
 def current_role():
     role = session.get("demo_role", "guest")
-    # Admin is a privileged role: it needs a real admin login (or explicit demo mode). It can never be self-assigned.
-    if role == "admin" and not (session.get("is_admin") is True or DEMO_MODE):
+    # Admin needs a real admin login (password + 2FA). It can never be self-assigned or switched on by a demo flag.
+    if role == "admin" and not admin_auth.is_admin():
         return "guest"
     return role
 
@@ -97,6 +104,8 @@ def inject_globals():
         "saved_count": len(store.saved_job_ids(seeker_row["id"])) if seeker_row else 0,
         "stripe_enabled": payments.enabled(),
         "currency_label": payments.currency_label(),
+        "job_price": data.JOB_POST_PRICE,
+        "max_bulk_jobs": data.MAX_BULK_JOBS,
     }
 
 
@@ -130,7 +139,23 @@ def security_headers(resp):
     resp.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
     if request.path.startswith(("/employer", "/dashboard/employer", "/seeker", "/dashboard/seeker")):
         resp.headers["Cache-Control"] = "no-store"  # don't cache account pages (back button after logout)
+    if request.path.startswith((f"/{ADMIN_PATH}", "/api/admin/")):
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        resp.headers["Referrer-Policy"] = "no-referrer"   # never leak the secret URL to other sites
     return resp
+
+
+@app.before_request
+def guard_admin_area():
+    """Admin URL and admin APIs: optional IP allow-list, and non-admins get 404 on every admin API."""
+    path = request.path
+    if path.startswith((f"/{ADMIN_PATH}", "/api/admin/")) and not admin_auth.ip_allowed():
+        abort(404)
+    if path.startswith("/api/admin/"):
+        admin_auth.require_admin()
+        if request.method != "GET":
+            payments.guard_json()            # admin actions need the CSRF token as well as the session
 
 
 # -------------------------------------------------------- skip demo routes --
@@ -260,12 +285,21 @@ def employer_dashboard():
     my_candidates = data.candidates_for_employer(employer)
     shortlisted = sum(1 for c in my_candidates if c["stage"] in ("Shortlisted", "Interview", "Hired"))
     recent_applicants = sorted(my_candidates, key=lambda c: c["applied_date"], reverse=True)[:5]
+    if request.args.get("bulk_cancelled") == "1":
+        flash("Payment cancelled - you have not been charged. Your uploaded jobs are saved as drafts.", "info")
+    bulk_options = {
+        "fields": [{"label": f[0], "key": f[1], "required": f[2], "help": f[4]} for f in excel_service.BULK_FIELDS],
+        "industries": data.INDUSTRIES, "job_types": data.JOB_TYPES, "work_modes": data.WORK_MODES,
+        "experience_levels": data.EXPERIENCE_LEVELS, "unit_price": data.JOB_POST_PRICE,
+        "currency": data.JOB_POST_CURRENCY, "max_jobs": data.MAX_BULK_JOBS,
+        "formats": list(excel_service.ALLOWED_EXTENSIONS), "stripe": payments.enabled(),
+    }
     return render_template(
         "employer_dashboard.html", company=current_company(), my_jobs=my_jobs,
         active_jobs=len(live_jobs),
         total_views=sum(j.get("views", 0) or 0 for j in my_jobs),
         total_apps=sum(j.get("applications_count", 0) or 0 for j in my_jobs),
-        shortlisted=shortlisted, recent_applicants=recent_applicants)
+        shortlisted=shortlisted, recent_applicants=recent_applicants, bulk_options=bulk_options)
 
 
 @app.route("/post-job")
@@ -313,8 +347,7 @@ def pricing():
 @app.route("/checkout")
 @employer_required
 def checkout():
-    package_id = request.args.get("package", "featured")
-    package = next((p for p in data.PACKAGES if p["id"] == package_id), data.PACKAGES[1])
+    package = data.STANDARD_PACKAGE
     latest = job_store.latest_draft(current_employer())
     draft = {"job_id": latest["id"], "title": latest["title"]} if latest else {}
     return render_template("checkout.html", package=package, draft=draft,
@@ -329,31 +362,92 @@ def applicants():
     return render_template("applicants.html", grouped=grouped, stages=data.STAGES)
 
 
-@app.route("/admin/login", methods=["GET", "POST"])
+# --- Admin (secret URL, password + mandatory 2FA) -------------------------------
+ADMIN_LOCK_MSG = "Too many attempts. Try again in 15 minutes."
+
+
+def _admin_locked(email):
+    return (auth_common.is_locked(auth_common.lock_key("admin", email)) or
+            auth_common.is_locked(auth_common.lock_key("admin-ip", "*")))
+
+
+def _admin_fail(email):
+    auth_common.record_failure(auth_common.lock_key("admin", email))
+    auth_common.record_failure(auth_common.lock_key("admin-ip", "*"))
+
+
+@app.route(f"/{ADMIN_PATH}/login", methods=["GET", "POST"])
 def admin_login():
-    expected_email = (os.environ.get("ADMIN_EMAIL") or "").strip().lower()
-    expected_password = os.environ.get("ADMIN_PASSWORD") or ""
+    if admin_auth.is_admin():
+        return redirect(url_for("admin"))
+    status = 200
     if request.method == "POST":
-        email = (request.form.get("email") or "").strip().lower()
+        email = (request.form.get("email") or "").strip().lower()[:254]
         password = request.form.get("password") or ""
+        status = 401
         if auth_common.csrf_failed():
             flash("Your session expired. Please try again.", "error")
-        elif not expected_email or not expected_password:
-            flash("Admin login is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD in the server environment.", "error")
-        elif hmac.compare_digest(email, expected_email) and hmac.compare_digest(password, expected_password):
-            session.clear()                      # new session on login prevents session fixation
-            session["is_admin"] = True
-            session["demo_role"] = "admin"
-            session.permanent = True
+        elif _admin_locked(email):
+            admin_auth.audit("login-locked", email)
+            flash(ADMIN_LOCK_MSG, "error")
+            status = 429
+        else:
+            acct = admin_auth.check_password(email, password)
+            if acct and acct.get("totp_secret"):
+                session["admin_pending"] = {"email": email, "ts": int(time.time())}
+                admin_auth.audit("password-ok", email)
+                return redirect(url_for("admin_verify"))
+            if acct:
+                app.logger.error("Admin %s has no ADMIN_TOTP_SECRET - 2FA is mandatory, login refused.", email)
+            _admin_fail(email)
+            admin_auth.audit("login-failed", email)
+            flash("Incorrect email or password.", "error")
+    return render_template("admin_login.html", step="password"), status
+
+
+@app.route(f"/{ADMIN_PATH}/verify", methods=["GET", "POST"])
+def admin_verify():
+    pending = session.get("admin_pending") or {}
+    email = pending.get("email") or ""
+    if not email or time.time() - int(pending.get("ts") or 0) > admin_auth.PENDING_TIMEOUT:
+        session.pop("admin_pending", None)
+        if request.method == "POST":
+            flash("That took too long. Please sign in again.", "error")
+        return redirect(url_for("admin_login"))
+    status = 200
+    if request.method == "POST":
+        status = 401
+        acct = admin_auth.accounts().get(email) or {}
+        if auth_common.csrf_failed():
+            flash("Your session expired. Please try again.", "error")
+        elif _admin_locked(email):
+            session.pop("admin_pending", None)
+            admin_auth.audit("2fa-locked", email)
+            flash(ADMIN_LOCK_MSG, "error")
+            return redirect(url_for("admin_login"))
+        elif admin_auth.verify_totp(acct.get("totp_secret"), request.form.get("code"), email=email):
+            auth_common.clear_failures(auth_common.lock_key("admin", email))
+            admin_auth.start_session(email)
+            admin_auth.audit("login-success", email)
             return redirect(url_for("admin"))
         else:
-            flash("Incorrect admin email or password.", "error")
-    return render_template("admin_login.html"), (401 if request.method == "POST" else 200)
+            _admin_fail(email)
+            admin_auth.audit("2fa-failed", email)
+            flash("That code is not valid. Enter the current 6-digit code from your authenticator app.", "error")
+    return render_template("admin_login.html", step="code", email=email), status
 
 
-@app.route("/admin")
+@app.post(f"/{ADMIN_PATH}/logout")
+def admin_logout():
+    if not auth_common.csrf_failed():
+        admin_auth.audit("logout", session.get("admin_email"))
+        session.clear()
+    return redirect(url_for("index"))
+
+
+@app.route(f"/{ADMIN_PATH}")
 def admin():
-    if current_role() != "admin":
+    if not admin_auth.is_admin():
         return redirect(url_for("admin_login"))
     every_job = [j for j in data.all_jobs() if j["status"] != "Draft"]
     live_jobs = [j for j in every_job if j["status"] == "Approved"]
@@ -378,8 +472,7 @@ def admin():
 @app.post("/api/admin/settings/location-scope")
 def api_admin_location_scope():
     """Admin switch: location dropdowns + searches limited to Australia, or open worldwide."""
-    if current_role() != "admin":
-        return jsonify({"ok": False, "error": "Admins only."}), 403
+    admin_auth.require_admin()
     payments.guard_json()
     ok, msg = settings_store.set_location_scope((request.get_json(silent=True) or {}).get("scope"))
     return jsonify({"ok": ok, "message": msg, "scope": settings_store.location_scope()}), 200 if ok else 400
@@ -398,9 +491,10 @@ def api_demo_role():
     role = (request.json or {}).get("role", "guest")
     if role not in ("guest", "seeker", "admin", "employer"):
         return jsonify({"ok": False}), 400
-    # Testing phase: instant seeker/employer demo switching. Admin is protected (real admin login or JOBFLEX_DEMO_MODE=1).
-    if role == "admin" and not (session.get("is_admin") is True or DEMO_MODE):
-        return jsonify({"ok": False, "error": "Admin requires login.", "redirect": url_for("admin_login")}), 403
+    # Testing phase: instant seeker/employer demo switching. Admin can never be reached from here, and the reply
+    # must not reveal the secret admin URL.
+    if role == "admin" and not admin_auth.is_admin():
+        return jsonify({"ok": False, "error": "Not available."}), 403
     if role == "seeker":
         row = store.get_seeker_by_email(seeker_auth.DEMO_EMAIL)
         if not row:
@@ -498,13 +592,15 @@ def api_checkout():
         return jsonify({"ok": False, "error": "Payment required.", "stripe": True}), 402
     payload = request.json or {}
     employer = current_employer()
-    job = job_store.latest_draft(employer)
-    package = next((p for p in data.PACKAGES if p["id"] == payload.get("package")), data.PACKAGES[1])
-    if not job:
+    package = data.STANDARD_PACKAGE
+    try:
+        wanted = int(payload.get("job_id") or 0)
+    except (TypeError, ValueError):
+        wanted = 0
+    job = job_store.get_job(wanted) if wanted else job_store.latest_draft(employer)
+    if not job or job.get("employer_id") != employer["id"] or job.get("status") != "Draft":
         return jsonify({"ok": False, "error": "No draft job to publish."}), 404
-    job_store.update_job(job["id"], status="Approved", package=package["id"],
-                         featured=package["id"] in ("featured", "premium"),
-                         urgent=package["id"] in ("urgent", "premium"))
+    job_store.update_job(job["id"], status="Approved", package=package["id"], featured=False, urgent=False)
     job_store.record_order(employer["id"], job["id"], package)
     return jsonify({"ok": True, "job_id": job["id"]})
 
@@ -520,8 +616,7 @@ def api_move_stage(candidate_id):
 
 @app.post("/api/admin/jobs/<int:job_id>/moderate")
 def api_moderate(job_id):
-    if current_role() != "admin":
-        return jsonify({"ok": False, "error": "Admins only."}), 403
+    admin_auth.require_admin()
     action = (request.json or {}).get("action")
     job = data.get_job(job_id)
     if not job:
@@ -535,8 +630,7 @@ def api_moderate(job_id):
 
 @app.post("/api/admin/reports/<int:report_id>/resolve")
 def api_resolve_report(report_id):
-    if current_role() != "admin":
-        return jsonify({"ok": False, "error": "Admins only."}), 403
+    admin_auth.require_admin()
     if job_store.resolve_report(report_id):
         return jsonify({"ok": True})
     return jsonify({"ok": False}), 404
@@ -560,42 +654,54 @@ def top_alerts_redirect():
 
 # --- Bulk Job Upload Through Excel --------------------------------------------
 @app.get("/employer/jobs/template")
+@app.get("/employer/jobs/template.<fmt>")
 @employer_required
-def download_job_template():
-    """Download the official JOBFLEX job upload template in Excel (.xlsx) format."""
-    buf = excel_service.generate_job_template()
-    return send_file(
-        buf,
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        as_attachment=True,
-        download_name="JOBFLEX_Job_Upload_Template.xlsx"
-    )
+def download_job_template(fmt="xlsx"):
+    """Download the bulk-upload template: xlsx (default), csv, docx (Word, also exportable to PDF) or txt."""
+    if fmt not in excel_service.TEMPLATES:
+        return render_template("404.html"), 404
+    build, mimetype, name = excel_service.TEMPLATES[fmt]
+    return send_file(build(), mimetype=mimetype, as_attachment=True, download_name=name)
 
 
-@app.post("/api/employer/jobs/parse-excel")
+@app.get("/api/employer/jobs/bulk-fields")
+@employer_required
+def api_bulk_fields():
+    """The field names employers must use when preparing a bulk upload (shown before uploading)."""
+    return jsonify({"ok": True, "unit_price": data.JOB_POST_PRICE, "currency": data.JOB_POST_CURRENCY,
+                    "max_jobs": data.MAX_BULK_JOBS, "formats": list(excel_service.ALLOWED_EXTENSIONS),
+                    "fields": [{"label": f[0], "key": f[1], "required": f[2], "example": str(f[3]), "help": f[4]}
+                               for f in excel_service.BULK_FIELDS]})
+
+
+@app.post("/api/employer/jobs/parse-excel")       # old name kept for existing clients
+@app.post("/api/employer/jobs/parse-upload")
 @employer_required
 def api_parse_job_excel():
-    """Parse an uploaded Excel spreadsheet and return extracted job listings for review."""
-    if "file" not in request.files:
+    """Read an uploaded Excel / CSV / Word / PDF / text file and return the jobs found, for review."""
+    f = request.files.get("file")
+    if not f or not f.filename:
         return jsonify({"ok": False, "error": "No file uploaded."}), 400
-    f = request.files["file"]
-    if not f.filename or not f.filename.lower().endswith((".xlsx", ".xls")):
-        return jsonify({"ok": False, "error": "Please upload a valid Excel file (.xlsx or .xls)."}), 400
-    res = excel_service.parse_job_excel(f.stream)
-    return jsonify(res)
+    raw = f.stream.read(excel_service.MAX_FILE_BYTES + 1)
+    res = excel_service.parse_upload(f.filename, raw)
+    return jsonify(res), 200 if res.get("ok") else 400
 
 
 @app.post("/api/employer/jobs/bulk-upload")
 @employer_required
 def api_bulk_upload_jobs():
-    """Confirm and batch upload reviewed jobs."""
-    payload = request.json or {}
-    jobs_list = payload.get("jobs") or []
-    if not jobs_list:
+    """Save the jobs the employer confirmed as unpaid drafts. They go live after /api/payments/bulk-checkout."""
+    payments.guard_json()
+    payload = request.get_json(silent=True) or {}
+    jobs_list = payload.get("jobs")
+    if not isinstance(jobs_list, list) or not jobs_list:
         return jsonify({"ok": False, "error": "No jobs provided for upload."}), 400
-    emp, comp = current_employer(), current_company()
-    res = job_store.bulk_create_jobs(emp, comp, jobs_list, default_status="Approved")
-    return jsonify(res)
+    res = job_store.bulk_create_jobs(current_employer(), current_company(), jobs_list, default_status="Draft")
+    if res.get("ok"):
+        res["unit_price"] = data.JOB_POST_PRICE
+        res["currency"] = data.JOB_POST_CURRENCY
+        res["total"] = float(payments.bulk_total(res["created_count"]))
+    return jsonify(res), 200 if res.get("ok") else 400
 
 
 # --- Complete Deletion Endpoints ----------------------------------------------
@@ -652,8 +758,7 @@ def api_employer_delete_application(application_id):
 
 @app.post("/api/admin/applications/<int:application_id>/delete")
 def api_admin_delete_application(application_id):
-    if current_role() != "admin":
-        return jsonify({"ok": False, "error": "Admins only."}), 403
+    admin_auth.require_admin()
     ok, msg = job_store.delete_application(application_id, admin=True)
     return jsonify({"ok": ok, "message": msg, "error": None if ok else msg}), 200 if ok else 404
 
@@ -661,8 +766,7 @@ def api_admin_delete_application(application_id):
 @app.post("/api/admin/users/seeker/<int:user_id>/resume/delete")
 def api_admin_delete_resume(user_id):
     """Admin removes a seeker's stored resume content (the uploaded resume text/summary)."""
-    if current_role() != "admin":
-        return jsonify({"ok": False, "error": "Admins only."}), 403
+    admin_auth.require_admin()
     ok = store.reset_resume(user_id)
     if ok:
         job_store.log_deletion("resume", user_id, "admin")
@@ -672,8 +776,7 @@ def api_admin_delete_resume(user_id):
 @app.post("/api/admin/jobs/<int:job_id>/delete")
 def api_admin_delete_job(job_id):
     """Admin endpoint to permanently delete any job posting."""
-    if current_role() != "admin":
-        return jsonify({"ok": False, "error": "Admins only."}), 403
+    admin_auth.require_admin()
     ok, msg = job_store.delete_job(job_id)
     if ok:
         job_store.log_deletion("job", job_id, "admin")
@@ -683,8 +786,7 @@ def api_admin_delete_job(job_id):
 @app.post("/api/admin/users/<user_type>/<int:user_id>/delete")
 def api_admin_delete_user(user_type, user_id):
     """Admin endpoint to delete any seeker or employer account."""
-    if current_role() != "admin":
-        return jsonify({"ok": False, "error": "Admins only."}), 403
+    admin_auth.require_admin()
     ok, msg = job_store.admin_delete_user(user_type, user_id)
     if ok:
         job_store.log_deletion(user_type, user_id, "admin")
@@ -701,6 +803,38 @@ def seed_demo_command():
     seeker_auth.seed_demo(password)
     click.echo(f"Demo employer ready:   {employer_auth.DEMO_EMAIL} / {password}")
     click.echo(f"Demo job seeker ready: {seeker_auth.DEMO_EMAIL} / {password}")
+
+
+@app.cli.command("admin-url")
+def admin_url_command():
+    """Print the secret admin sign-in URL. Share it only with admins."""
+    import click
+    base = (os.environ.get("PUBLIC_BASE_URL") or "http://127.0.0.1:5000").rstrip("/")
+    click.echo(f"{base}/{ADMIN_PATH}/login")
+    if not os.environ.get("ADMIN_URL_PATH") and not os.environ.get("SECRET_KEY"):
+        click.echo("WARNING: neither ADMIN_URL_PATH nor SECRET_KEY is set, so this URL changes on every restart.")
+
+
+@app.cli.command("admin-setup")
+@click.option("--email", prompt=True, help="Admin email address")
+def admin_setup_command(email):
+    """Create the values for a new admin (password hash + 2FA secret). Nothing is stored by this command."""
+    import click
+    from werkzeug.security import generate_password_hash
+    email = email.strip().lower()
+    password = click.prompt("New admin password (min 14 characters)", hide_input=True, confirmation_prompt=True)
+    if len(password) < 14:
+        raise click.ClickException("Use at least 14 characters.")
+    secret = admin_auth.new_totp_secret()
+    entry = {"email": email, "password_hash": generate_password_hash(password), "totp_secret": secret}
+    click.echo("\n1) Add this admin to the server environment (keep it secret), either as one entry of ADMIN_ACCOUNTS:")
+    click.echo("   " + json.dumps(entry))
+    click.echo("   or, for a single admin:")
+    click.echo(f"   ADMIN_EMAIL={email}\n   ADMIN_PASSWORD_HASH={entry['password_hash']}\n   ADMIN_TOTP_SECRET={secret}")
+    click.echo("\n2) In Google Authenticator / Microsoft Authenticator / Authy / 1Password choose 'Enter a setup key':")
+    click.echo(f"   account: {email}   key: {secret}   (time based)")
+    click.echo(f"   or open this link on the phone: {admin_auth.otpauth_uri(email, secret)}")
+    click.echo("\n3) Sign in at the secret URL from:  flask --app app admin-url")
 
 
 # Optional: auto-create the demo employer on boot (handy on hosts with an ephemeral database).

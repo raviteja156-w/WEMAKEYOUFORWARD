@@ -71,18 +71,54 @@ def _application_counts():
     return Counter(r["job_id"] for r in rows)
 
 
-def all_jobs():
-    """Every job (all statuses), newest first. Cached for the current request."""
-    if has_app_context() and "nx_jobs" in g:
-        return g.nx_jobs
+# Process-wide cache of the job board. Every page (home, Find Jobs, dashboards, job details) needs the full job
+# list; without this each request re-read every job AND every application row from Supabase, which does not
+# survive hundreds of concurrent users. Writes made by this process clear it at once; changes made by other
+# workers/servers show up within JOBS_CACHE_SECONDS.
+import os as _os
+import threading as _threading
+import time as _time
+
+_CACHE_TTL = max(0.0, float(_os.environ.get("JOBS_CACHE_SECONDS", "10") or 0))
+_cache = {"at": -1e9, "jobs": None}
+_cache_lock = _threading.Lock()
+
+
+def _load_jobs():
     try:
         rows = get_db().table("jobs").select("*").order("created_at", desc=True).execute().data or []
         counts = _application_counts()
-        jobs = [_shape(r, counts) for r in rows]
+        return [_shape(r, counts) for r in rows]
     except Exception as exc:
         log.warning("Supabase jobs table query failed (%s); falling back to seed jobs.", exc)
         import data
-        jobs = data.build_seed_jobs()
+        return data.build_seed_jobs()
+
+
+def _copy(job):
+    out = dict(job)
+    for key in ("tags", "responsibilities", "requirements", "benefits"):
+        if isinstance(out.get(key), list):
+            out[key] = list(out[key])
+    return out
+
+
+def _shared_jobs():
+    now = _time.monotonic()
+    if _cache["jobs"] is not None and now - _cache["at"] < _CACHE_TTL:
+        return _cache["jobs"]
+    with _cache_lock:                    # only one thread reloads; the others wait and reuse its result
+        if _cache["jobs"] is None or _time.monotonic() - _cache["at"] >= _CACHE_TTL:
+            _cache["jobs"] = _load_jobs()
+            _cache["at"] = _time.monotonic()
+        return _cache["jobs"]
+
+
+def all_jobs():
+    """Every job (all statuses), newest first. Each request gets its own copies (safe to modify)."""
+    if has_app_context() and "nx_jobs" in g:
+        return g.nx_jobs
+    jobs = [_copy(j) for j in _shared_jobs()]
     if has_app_context():
         g.nx_jobs = jobs
     return jobs
@@ -91,6 +127,7 @@ def all_jobs():
 def _invalidate():
     if has_app_context():
         g.pop("nx_jobs", None)
+    _cache["at"] = -1e9
 
 
 def live_jobs():
@@ -150,84 +187,96 @@ def delete_job(job_id, employer=None):
         return True, "Job deleted successfully."
     except Exception as exc:
         log.error("Failed to delete job %s: %s", job_id, exc)
-        return False, f"Database error: {str(exc)}"
+        return False, "Could not delete the job. Please try again."
 
 
-def bulk_create_jobs(employer, company, jobs_list, default_status="Approved"):
-    """Batch-insert multiple validated jobs for an employer.
-    Prevents duplicates and returns upload summary."""
-    if not jobs_list:
+def bulk_create_jobs(employer, company, jobs_list, default_status="Draft"):
+    """Insert reviewed bulk-upload jobs for an employer.
+
+    Every job is validated again here (the browser copy is never trusted). Jobs are created as Draft and only go
+    live after payment (payments.api_bulk_checkout / payments.fulfill). Unpaid drafts with the same title from an
+    earlier, abandoned upload are replaced instead of being reported as duplicates.
+    """
+    import data
+    import excel_service
+
+    if not isinstance(jobs_list, list) or not jobs_list:
         return {"ok": False, "error": "No jobs provided.", "created_count": 0}
+    if len(jobs_list) > data.MAX_BULK_JOBS:
+        return {"ok": False, "error": f"Upload at most {data.MAX_BULK_JOBS} jobs at a time.", "created_count": 0}
 
-    existing_titles = {j["title"].strip().lower() for j in jobs_for_employer(employer)}
-    to_insert = []
-    skipped = []
-    today = date.today()
-    default_closing = (today + timedelta(days=30)).isoformat()
+    mine = jobs_for_employer(employer)
+    live_titles = {j["title"].strip().lower() for j in mine if j["status"] != "Draft"}
+    old_drafts = {j["title"].strip().lower(): j["id"] for j in mine
+                  if j["status"] == "Draft" and j.get("employer_id") == employer["id"]}
+    to_insert, skipped, invalid, seen, replace_ids = [], [], [], set(), []
 
-    for item in jobs_list:
-        title = str(item.get("title") or "").strip()
-        if not title:
-            skipped.append({"title": "Untitled", "reason": "Missing job title."})
+    for position, raw in enumerate(jobs_list, start=1):
+        job, issues = excel_service.normalize_job(raw)
+        title = job["title"]
+        if issues:
+            invalid.append({"index": position, "title": title or "Untitled", "issues": issues})
             continue
-
-        if title.lower() in existing_titles:
-            skipped.append({"title": title, "reason": "A job with this title already exists in your listings."})
+        key = title.lower()
+        if key in live_titles:
+            skipped.append({"title": title, "reason": "A job with this title is already live or in review."})
             continue
-
-        existing_titles.add(title.lower())
-
-        row = {
+        if key in seen:
+            skipped.append({"title": title, "reason": "Duplicate title in this upload."})
+            continue
+        seen.add(key)
+        if key in old_drafts:
+            replace_ids.append(old_drafts[key])
+        to_insert.append({
             "employer_id": employer["id"],
             "is_demo": False,
-            "title": title[:120],
+            "title": title,
             "company": company["name"],
             "company_initials": company.get("initials") or company["name"][:2].upper(),
             "company_color": company.get("color") or "#5D4FE0",
-            "location": item.get("location") or "Sydney, NSW",
-            "type": item.get("type") or "Full-time",
-            "mode": item.get("mode") or "Hybrid",
-            "experience": item.get("experience") or "3-5 years",
-            "industry": item.get("industry") or "Technology",
-            "salary_min": int(item.get("salary_min") or 70000),
-            "salary_max": int(item.get("salary_max") or 100000),
-            "tags": item.get("skills") or [item.get("industry") or "General"],
-            "closing_date": default_closing,
+            "location": job["location"],
+            "type": job["type"],
+            "mode": job["mode"],
+            "experience": job["experience"],
+            "industry": job["industry"],
+            "salary_min": job["salary_min"],
+            "salary_max": job["salary_max"],
+            "tags": job["skills"] or [job["industry"]],
+            "closing_date": job["closing_date"],
             "featured": False,
             "urgent": False,
             "status": default_status,
+            "package": data.STANDARD_PACKAGE["id"],
             "views": 0,
-            "about_role": str(item.get("description") or f"Join {company['name']} as a {title}.")[:5000],
-            "responsibilities": item.get("responsibilities") or ["Deliver against primary job objectives", "Collaborate with cross-functional teams"],
-            "requirements": item.get("requirements") or [f"Experience level: {item.get('experience', '3-5 years')}"],
-            "benefits": item.get("benefits") or ["Competitive salary package", "Flexible work arrangements"],
+            "about_role": job["description"],
+            "responsibilities": job["responsibilities"] or ["Deliver against role objectives", "Work closely with the team"],
+            "requirements": job["requirements"] or [f"Experience level: {job['experience']}"],
+            "benefits": job["benefits"] or ["Flexible working arrangements"],
             "about_company": f"{company['name']} is hiring through JOBFLEX.",
-        }
-        to_insert.append(row)
+        })
 
+    if invalid:
+        return {"ok": False, "error": f"{len(invalid)} job(s) still have missing or invalid fields. Fix them and try again.",
+                "invalid": invalid, "created_count": 0}
     if not to_insert:
-        return {
-            "ok": True,
-            "created_count": 0,
-            "skipped_count": len(skipped),
-            "skipped": skipped,
-            "message": "All jobs were duplicates or missing titles."
-        }
-
+        return {"ok": False, "error": "All jobs were duplicates of jobs you already have live.",
+                "created_count": 0, "skipped_count": len(skipped), "skipped": skipped}
     try:
+        for old_id in replace_ids:          # unpaid drafts from an abandoned upload
+            get_db().table("jobs").delete().eq("id", old_id).eq("employer_id", employer["id"]).eq("status", "Draft").execute()
         res = get_db().table("jobs").insert(to_insert).execute()
         _invalidate()
-        created_rows = res.data or []
-        return {
-            "ok": True,
-            "created_count": len(created_rows),
-            "created_ids": [r["id"] for r in created_rows],
-            "skipped_count": len(skipped),
-            "skipped": skipped
-        }
     except Exception as exc:
-        log.error("Bulk job insert failed: %s", exc)
-        return {"ok": False, "error": f"Database error: {str(exc)}", "created_count": 0}
+        log.error("Bulk job insert failed (%s)", type(exc).__name__)
+        return {"ok": False, "error": "Could not save the jobs. Please try again.", "created_count": 0}
+    created = res.data or []
+    return {
+        "ok": True,
+        "created_count": len(created),
+        "created_ids": [r["id"] for r in created],
+        "skipped_count": len(skipped),
+        "skipped": skipped,
+    }
 
 
 def delete_employer_account(employer_id):
@@ -262,7 +311,12 @@ def admin_delete_user(user_type, user_id):
 def add_view(job_id):
     job = get_job(job_id)
     if job:
-        job["views"] = (job.get("views") or 0) + 1
+        shared = next((j for j in (_cache["jobs"] or []) if j.get("id") == job["id"]), None)
+        with _cache_lock:                # keep the cached count in step so cached reads don't lose views
+            base = max(job.get("views") or 0, (shared or {}).get("views") or 0)
+            job["views"] = base + 1
+            if shared is not None:
+                shared["views"] = job["views"]
         try:
             get_db().table("jobs").update({"views": job["views"]}).eq("id", job["id"]).execute()
         except Exception:
