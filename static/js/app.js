@@ -37,7 +37,6 @@ async function setDemoRole(role) {
     guest: '/',
     seeker: '/dashboard/seeker',
     employer: '/dashboard/employer',
-    admin: '/admin',
   };
   window.location.href = destinations[role] || '/';
 }

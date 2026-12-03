@@ -164,10 +164,10 @@ def _fallback(role, message, ctx, jobs):
                 "or explain matches and applications. What would you like to do?")
     # employer
     if re.search(r"post|create|new job|advert", t):
-        return ("To post a job: **Post a Job** in the sidebar -> fill in title, location, type, salary and description -> choose a package at checkout. "
-                "Your listing goes live once published.")
+        return ("To post a job: **Post a Job** in the sidebar -> fill in title, location, type, salary and description -> review -> pay A$29 per job. "
+                "Your listing goes live once the payment is confirmed. To post many jobs at once use **Bulk Upload** on your dashboard.")
     if re.search(r"pric|package|cost|boost|featured", t):
-        return "Featured and Premium packages push your listing to the top and notify matching candidates. Compare them on **Pricing & Packages**."
+        return "Every job post costs A$29 (AUD) and stays live for 30 days. Bulk uploads are charged per job, e.g. 10 jobs = A$290."
     if re.search(r"applicant|candidate|shortlist|hire|pipeline", t):
         return (f"You have {ctx.get('applicants', 0)} applicant(s). Open **Applicants** to move people through New, Shortlisted, Interview and Hired. "
                 "Shortlisting within 48 hours improves acceptance rates.")

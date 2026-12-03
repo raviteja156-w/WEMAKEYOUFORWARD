@@ -157,16 +157,32 @@ DEMO_REPORTS = [
      "target": "Data Analyst — Ridgeline Analytics", "status": "Resolved"},
 ]
 
-PACKAGES = [
-    {"id": "basic", "name": "Basic", "price": 19, "tagline": "Get listed and discovered.",
-     "features": ["Standard listing", "30 days live", "Basic analytics"]},
-    {"id": "featured", "name": "Featured", "price": 39, "tagline": "Stand out in search results.",
-     "features": ["Priority placement", "30 days live", "Featured badge", "Full analytics"]},
-    {"id": "urgent", "name": "Urgent", "price": 69, "tagline": "Signal you're hiring fast.",
-     "features": ["Urgent badge", "Top of category", "30 days live", "Full analytics"]},
-    {"id": "premium", "name": "Premium", "price": 129, "tagline": "Maximum reach across JOBFLEX.",
-     "features": ["Homepage placement", "Featured + Urgent badges", "30 days live", "Dedicated support"]},
-]
+# --- Job posting price -------------------------------------------------------
+# Every job post costs a flat fee, charged in Australian dollars, each time a job is posted.
+# Bulk uploads are charged per job: 10 jobs = 10 x JOB_POST_PRICE.
+import os as _os
+from decimal import Decimal as _Decimal
+
+
+def _job_post_price():
+    try:
+        value = _Decimal(_os.environ.get("JOB_POST_PRICE") or "29")
+    except Exception:
+        value = _Decimal("29")
+    value = max(_Decimal("1"), min(value, _Decimal("10000")))
+    return int(value) if value == value.to_integral_value() else float(value)
+
+
+JOB_POST_PRICE = _job_post_price()
+JOB_POST_CURRENCY = "AUD"
+MAX_BULK_JOBS = 50
+
+STANDARD_PACKAGE = {
+    "id": "standard", "name": "Job Post", "price": JOB_POST_PRICE, "tagline": "One job ad, live for 30 days.",
+    "features": ["Listed in Find Jobs and matching alerts", "30 days live", "Applicant tracking board",
+                 "Views and applications analytics"],
+}
+PACKAGES = [STANDARD_PACKAGE]
 
 # --- Database-backed data (thin wrappers around job_store) ---
 STAGES = ["New", "Shortlisted", "Interview", "Hired"]

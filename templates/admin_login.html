@@ -1,20 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Admin Sign In — NEXORA{% endblock %}
+{% block title %}Sign in — JOBFLEX{% endblock %}
+{% block head %}<meta name="robots" content="noindex, nofollow">{% endblock %}
 {% block content %}
 
 <div class="max-w-md mx-auto px-5 py-12 md:py-16">
   <div class="card p-8 md:p-10 shadow-xl border border-white/10">
     <div class="text-center mb-8">
       <span class="icon-badge icon-badge-rose w-12 h-12 mx-auto mb-3">
-        <i data-lucide="shield-check" class="w-6 h-6"></i>
+        <i data-lucide="{{ 'shield-check' if step == 'password' else 'smartphone' }}" class="w-6 h-6"></i>
       </span>
-      <h1 class="font-display text-2xl font-bold text-navy">Admin Portal</h1>
-      <p class="text-xs text-ink/60 mt-1">Authorized marketplace staff only. Access is monitored and logged.</p>
+      <h1 class="font-display text-2xl font-bold text-navy">{{ 'Staff sign in' if step == 'password' else 'Two-factor check' }}</h1>
+      <p class="text-xs text-ink/60 mt-1">
+        {% if step == 'password' %}Authorised staff only. Every attempt is logged.
+        {% else %}Enter the 6-digit code from your authenticator app.{% endif %}
+      </p>
     </div>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% if messages %}
-        <div class="mb-5 space-y-2">
+        <div class="mb-5 space-y-2" role="alert">
           {% for category, message in messages %}
             <div class="p-3 text-xs rounded-xl flex items-center gap-2 {% if category == 'error' %}bg-rose-50 text-rose-700 border border-rose-200{% else %}bg-mint-soft text-emerald-800 border border-emerald-200{% endif %}">
               <i data-lucide="alert-circle" class="w-4 h-4 flex-shrink-0"></i>
@@ -25,35 +29,41 @@
       {% endif %}
     {% endwith %}
 
-    <form method="POST" action="{{ url_for('admin_login') }}" class="space-y-4">
+    {% if step == 'password' %}
+    <form method="POST" action="{{ url_for('admin_login') }}" class="space-y-4" autocomplete="on">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
       <div>
-        <label class="block text-xs font-semibold uppercase tracking-wider text-navy/70 mb-1.5">Admin Email</label>
-        <div class="relative">
-          <input type="email" name="email" required placeholder="admin@nexora.com.au"
-                 class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
-        </div>
+        <label for="admin-email" class="block text-xs font-semibold uppercase tracking-wider text-navy/70 mb-1.5">Email</label>
+        <input id="admin-email" type="email" name="email" required maxlength="254" autocomplete="username"
+               class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
       </div>
-
       <div>
-        <label class="block text-xs font-semibold uppercase tracking-wider text-navy/70 mb-1.5">Password</label>
-        <div class="relative">
-          <input type="password" name="password" required placeholder="••••••••••••"
-                 class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
-        </div>
+        <label for="admin-password" class="block text-xs font-semibold uppercase tracking-wider text-navy/70 mb-1.5">Password</label>
+        <input id="admin-password" type="password" name="password" required autocomplete="current-password"
+               class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
       </div>
-
       <button type="submit" class="btn btn-primary w-full mt-2 py-3 flex items-center justify-center gap-2">
-        <i data-lucide="lock" class="w-4 h-4"></i>
-        Authenticate Session
+        <i data-lucide="lock" class="w-4 h-4"></i> Continue
       </button>
     </form>
-
-    <div class="mt-6 pt-5 border-t border-grey-line text-center text-xs text-ink/40">
-      Need credentials? Set <code>ADMIN_EMAIL</code> and <code>ADMIN_PASSWORD</code> in your environment.
-    </div>
+    {% else %}
+    <form method="POST" action="{{ url_for('admin_verify') }}" class="space-y-4" autocomplete="off">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <p class="text-xs text-ink/50 text-center">Signing in as <strong class="text-navy">{{ email }}</strong></p>
+      <div>
+        <label for="admin-code" class="block text-xs font-semibold uppercase tracking-wider text-navy/70 mb-1.5">Authentication code</label>
+        <input id="admin-code" type="text" name="code" required inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7"
+               autocomplete="one-time-code" autofocus placeholder="123 456"
+               class="w-full text-center tracking-[0.4em] text-lg font-semibold border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+      </div>
+      <button type="submit" class="btn btn-primary w-full mt-2 py-3 flex items-center justify-center gap-2">
+        <i data-lucide="shield-check" class="w-4 h-4"></i> Verify and sign in
+      </button>
+      <p class="text-center"><a href="{{ url_for('admin_login') }}" class="text-xs text-indigo underline">Start again</a></p>
+    </form>
+    {% endif %}
   </div>
 </div>
 
 {% endblock %}
+{% block demo_controls %}{% endblock %}

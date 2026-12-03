@@ -34,7 +34,9 @@ log = logging.getLogger(__name__)
 bp = Blueprint("payments", __name__)
 
 KIND_JOB = "job_package"
+KIND_JOB_BULK = "job_bulk"
 KIND_PREMIUM = "seeker_premium"
+JOB_CURRENCY = "aud"          # job posts are always charged in Australian dollars
 
 
 # ------------------------------------------------------------------ config --
@@ -85,8 +87,37 @@ def _base_url():
     return base or request.host_url.rstrip("/")
 
 
-def package(package_id):
-    return next((p for p in data.PACKAGES if p["id"] == package_id), None)
+def package(package_id=None):
+    """The job-post price list has a single flat-fee item. Missing id -> the standard post."""
+    if package_id in (None, "", data.STANDARD_PACKAGE["id"]):
+        return data.STANDARD_PACKAGE
+    return None
+
+
+def job_price():
+    return data.STANDARD_PACKAGE["price"]
+
+
+def bulk_total(count):
+    """Total for `count` jobs, in dollars (Decimal-safe)."""
+    return Decimal(str(job_price())) * int(count)
+
+
+def parse_job_ids(raw, limit=None):
+    """Turn a list / comma string of ids into unique positive ints (order kept). Invalid input -> []."""
+    limit = limit or data.MAX_BULK_JOBS
+    items = raw.split(",") if isinstance(raw, str) else (raw if isinstance(raw, (list, tuple)) else [])
+    out = []
+    for item in items:
+        try:
+            value = int(str(item).strip())
+        except (TypeError, ValueError):
+            return []
+        if value <= 0:
+            return []
+        if value not in out:
+            out.append(value)
+    return out if 0 < len(out) <= limit else []
 
 
 # ----------------------------------------------------------- request guards --
@@ -133,9 +164,18 @@ def _publish_job(employer_id, job_id, pkg):
     if not job or job.get("employer_id") != employer_id:
         log.error("Paid session references a job that does not belong to the employer (job %s)", job_id)
         return False
-    job_store.update_job(job_id, status="Approved", package=pkg["id"],
-                         featured=pkg["id"] in ("featured", "premium"), urgent=pkg["id"] in ("urgent", "premium"))
+    job_store.update_job(job_id, status="Approved", package=pkg["id"], featured=False, urgent=False)
     return True
+
+
+def publish_paid_jobs(employer_id, job_ids, pkg):
+    """Publish every job in a paid order and record one order line per job. Returns how many went live."""
+    live = 0
+    for job_id in job_ids:
+        if _publish_job(employer_id, job_id, pkg):
+            job_store.record_order(employer_id, job_id, pkg)
+            live += 1
+    return live
 
 
 def _plain(obj):
@@ -155,7 +195,8 @@ def fulfill(cs):
     kind = md.get("kind")
     cur = (cs.get("currency") or "").lower()
     total = cs.get("amount_total")
-    if cur != currency():
+    expected_cur = JOB_CURRENCY if kind in (KIND_JOB, KIND_JOB_BULK) else currency()
+    if cur != expected_cur:
         log.error("Stripe session %s has unexpected currency", sid)
         return False, None
     try:
@@ -169,6 +210,18 @@ def fulfill(cs):
                 if not _publish_job(employer_id, job_id, pkg):
                     return False, None
                 job_store.record_order(employer_id, job_id, pkg)
+            return True, kind
+        if kind == KIND_JOB_BULK:
+            pkg = package(md.get("package"))
+            employer_id = int(md.get("employer_id"))
+            job_ids = parse_job_ids(md.get("job_ids") or "")
+            if not pkg or not job_ids or total != _minor(bulk_total(len(job_ids))):
+                log.error("Stripe session %s bulk amount/job count mismatch", sid)
+                return False, None
+            if _claim(sid, kind, bulk_total(len(job_ids)), cur, employer_id=employer_id, job_id=job_ids[0],
+                      package_id=pkg["id"]):
+                if not publish_paid_jobs(employer_id, job_ids, pkg):
+                    return False, None
             return True, kind
         if kind == KIND_PREMIUM:
             seeker_id = int(md.get("seeker_id"))
@@ -191,8 +244,8 @@ def create_job_session(employer, job_id, pkg):
     return stripe.checkout.Session.create(
         mode="payment",
         line_items=[{"quantity": 1, "price_data": {
-            "currency": currency(), "unit_amount": _minor(pkg["price"]),
-            "product_data": {"name": f"JOBFLEX {pkg['name']} job ad", "description": "30-day job listing"}}}],
+            "currency": JOB_CURRENCY, "unit_amount": _minor(pkg["price"]),
+            "product_data": {"name": "JOBFLEX job post", "description": "30-day job listing"}}}],
         customer_email=employer.get("email") or None,
         client_reference_id=f"employer-{employer['id']}",
         metadata={"kind": KIND_JOB, "employer_id": str(employer["id"]), "job_id": str(job_id), "package": pkg["id"]},
@@ -200,6 +253,28 @@ def create_job_session(employer, job_id, pkg):
         success_url=base + url_for("payments.success") + "?session_id={CHECKOUT_SESSION_ID}",
         cancel_url=base + url_for("checkout", package=pkg["id"]) + "&cancelled=1",
         idempotency_key=f"job-{employer['id']}-{job_id}-{pkg['id']}-{session.get('_csrf', '')[:12]}",
+    )
+
+
+def create_bulk_session(employer, job_ids, pkg):
+    """One Checkout for a bulk upload: quantity = number of jobs, unit price = the per-job fee."""
+    import hashlib
+    stripe = _stripe()
+    base = _base_url()
+    ids = ",".join(str(i) for i in job_ids)
+    digest = hashlib.sha256(ids.encode()).hexdigest()[:16]
+    return stripe.checkout.Session.create(
+        mode="payment",
+        line_items=[{"quantity": len(job_ids), "price_data": {
+            "currency": JOB_CURRENCY, "unit_amount": _minor(pkg["price"]),
+            "product_data": {"name": "JOBFLEX job post (bulk upload)", "description": "30-day job listing, per job"}}}],
+        customer_email=employer.get("email") or None,
+        client_reference_id=f"employer-{employer['id']}",
+        metadata={"kind": KIND_JOB_BULK, "employer_id": str(employer["id"]), "job_ids": ids, "package": pkg["id"]},
+        payment_intent_data={"metadata": {"kind": KIND_JOB_BULK, "jobs": str(len(job_ids))}},
+        success_url=base + url_for("payments.success") + "?session_id={CHECKOUT_SESSION_ID}",
+        cancel_url=base + url_for("employer_dashboard") + "?bulk_cancelled=1",
+        idempotency_key=f"bulk-{employer['id']}-{digest}-{session.get('_csrf', '')[:12]}",
     )
 
 
@@ -233,6 +308,8 @@ def api_job_checkout():
     pkg = package(payload.get("package"))
     if not pkg:
         return jsonify({"ok": False, "error": "Unknown package."}), 400
+    if payload.get("job_ids"):
+        return jsonify({"ok": False, "error": "Use the bulk checkout for several jobs."}), 400
     try:
         job_id = int(payload.get("job_id") or 0)
     except (TypeError, ValueError):
@@ -250,6 +327,39 @@ def api_job_checkout():
     return jsonify({"ok": True, "stripe": True, "url": cs.url})
 
 
+@bp.post("/api/payments/bulk-checkout")
+def api_bulk_checkout():
+    """Pay for a reviewed bulk upload: N draft jobs x the per-job fee (AUD). Prices come from the server only."""
+    from employer_auth import current_employer
+    employer = current_employer()
+    if not employer:
+        return jsonify({"ok": False, "error": "Please log in as an employer."}), 401
+    guard_json()
+    payload = request.get_json(silent=True) or {}
+    job_ids = parse_job_ids(payload.get("job_ids"))
+    if not job_ids:
+        return jsonify({"ok": False, "error": f"Choose between 1 and {data.MAX_BULK_JOBS} jobs to pay for."}), 400
+    for job_id in job_ids:
+        job = job_store.get_job(job_id)
+        if not job or job.get("employer_id") != employer["id"]:
+            return jsonify({"ok": False, "error": "One of these jobs was not found."}), 404
+        if job.get("status") != "Draft":
+            return jsonify({"ok": False, "error": f"'{job['title']}' is already live or under review."}), 409
+    pkg = package()
+    total = bulk_total(len(job_ids))
+    summary = {"count": len(job_ids), "unit_price": job_price(), "total": float(total), "currency": JOB_CURRENCY.upper()}
+    if not enabled():
+        # Demo mode (no Stripe key on this server): publish straight away, exactly like the single-job demo checkout.
+        live = publish_paid_jobs(employer["id"], job_ids, pkg)
+        return jsonify({"ok": True, "stripe": False, "published": live, **summary})
+    try:
+        cs = create_bulk_session(employer, job_ids, pkg)
+    except Exception as exc:
+        log.error("Stripe bulk Checkout could not be created (%s)", type(exc).__name__)
+        return jsonify({"ok": False, "error": "Payment service is unavailable. Please try again."}), 502
+    return jsonify({"ok": True, "stripe": True, "url": cs.url, **summary})
+
+
 @bp.get("/payments/success")
 def success():
     from employer_auth import current_employer
@@ -264,16 +374,20 @@ def success():
         return redirect(url_for("index"))
     md = dict(cs.get("metadata") or {})
     employer, seeker = current_employer(), current_seeker()
-    owner_ok = ((md.get("kind") == KIND_JOB and employer and str(employer["id"]) == md.get("employer_id")) or
+    owner_ok = ((md.get("kind") in (KIND_JOB, KIND_JOB_BULK) and employer and str(employer["id"]) == md.get("employer_id")) or
                 (md.get("kind") == KIND_PREMIUM and seeker and str(seeker["id"]) == md.get("seeker_id")))
     if not owner_ok:
         abort(403)
     ok, kind = fulfill(cs)
     if not ok:
         flash("Your payment is still processing. We'll apply it as soon as Stripe confirms it.", "info")
-        return redirect(url_for("employer_dashboard" if md.get("kind") == KIND_JOB else "seeker.upgrade"))
+        return redirect(url_for("employer_dashboard" if md.get("kind") in (KIND_JOB, KIND_JOB_BULK) else "seeker.upgrade"))
     if kind == KIND_JOB:
         flash("Payment received - your job is live.", "success")
+        return redirect(url_for("employer_dashboard"))
+    if kind == KIND_JOB_BULK:
+        count = len(parse_job_ids(md.get("job_ids") or ""))
+        flash(f"Payment received - your {count} jobs are live.", "success")
         return redirect(url_for("employer_dashboard"))
     flash("Payment received - you're on Premium. All your matching jobs are unlocked.", "success")
     return redirect(url_for("seeker.matches"))

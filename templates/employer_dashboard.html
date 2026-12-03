@@ -65,7 +65,7 @@
       {{ hero_mobile("hero-employer") }}
       <div class="mt-7 flex flex-wrap gap-3">
         <a href="{{ url_for('post_job') }}" class="btn nx-btn-glow px-5 py-3 font-bold"><i data-lucide="square-plus" class="w-4 h-4"></i> Post a job</a>
-        <button type="button" id="btn-open-bulk-modal" class="btn btn-primary px-5 py-3 font-bold shadow-lg shadow-emerald-900/30" style="background:linear-gradient(135deg, #10B981, #059669);"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Bulk Upload (Excel)</button>
+        <button type="button" id="btn-open-bulk-modal" class="btn btn-primary px-5 py-3 font-bold shadow-lg shadow-emerald-900/30" style="background:linear-gradient(135deg, #10B981, #059669);"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Bulk Upload</button>
         <a href="{{ url_for('applicants') }}" class="btn btn-outline px-5 py-3"><i data-lucide="users-round" class="w-4 h-4"></i> Review applicants</a>
       </div>
     </div>
@@ -113,7 +113,7 @@
         {% elif active_jobs == 0 %}
           {% set m_icon, m_title, m_text, m_cta, m_href = 'rocket', 'Get a role live', 'None of your jobs are live right now. Publish or reopen one to start receiving applications.', 'Post a job', url_for('post_job') %}
         {% else %}
-          {% set m_icon, m_title, m_text, m_cta, m_href = 'trending-up', 'Boost your reach', 'Featured listings appear first for matching candidates.', 'View packages', url_for('pricing') %}
+          {% set m_icon, m_title, m_text, m_cta, m_href = 'trending-up', 'Post more roles', 'Each job post is A$29 AUD. Use Bulk Upload to post many at once.', 'View pricing', url_for('pricing') %}
         {% endif %}
         <div class="flex items-start gap-3">
           <span class="w-9 h-9 rounded-xl bg-mint/15 text-mint inline-flex items-center justify-center shrink-0"><i data-lucide="{{ m_icon }}" class="w-4 h-4"></i></span>
@@ -253,123 +253,112 @@
       {% endif %}
     </section>
   </div>
-  <!-- ================= BULK UPLOAD EXCEL MODAL ================= -->
-  <div id="bulk-upload-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy/80 backdrop-blur-md transition-opacity duration-200" style="display:none" role="dialog" aria-modal="true" aria-labelledby="bulk-modal-title">
-    <div class="bg-[#0D153B] border border-white/15 rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
-      <!-- Modal Header -->
+  <!-- ================= BULK JOB UPLOAD MODAL ================= -->
+  <script type="application/json" id="bulk-options">{{ bulk_options|tojson }}</script>
+  <div id="bulk-upload-modal" class="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-navy/80 backdrop-blur-md transition-opacity duration-200" style="display:none" role="dialog" aria-modal="true" aria-labelledby="bulk-modal-title">
+    <div class="bg-[#0D153B] border border-white/15 rounded-2xl w-full max-w-5xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl">
       <div class="px-6 py-4 border-b border-white/10 flex items-center justify-between">
         <div class="flex items-center gap-3">
-          <span class="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 inline-flex items-center justify-center"><i data-lucide="file-spreadsheet" class="w-5 h-5"></i></span>
+          <span class="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 inline-flex items-center justify-center"><i data-lucide="files" class="w-5 h-5"></i></span>
           <div>
-            <h3 id="bulk-modal-title" class="font-display font-bold text-lg text-white">Bulk Job Upload (Excel)</h3>
-            <p class="text-xs text-cream/55">Upload an Excel file (.xlsx) to extract, review, and publish multiple jobs at once.</p>
+            <h3 id="bulk-modal-title" class="font-display font-bold text-lg text-white">Bulk job upload</h3>
+            <p class="text-xs text-cream/55">Excel, CSV, Word, PDF or text &middot; up to {{ max_bulk_jobs }} jobs &middot; A${{ job_price }} AUD per job</p>
           </div>
         </div>
-        <button type="button" onclick="closeBulkModal()" class="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 text-cream/70 hover:text-white inline-flex items-center justify-center transition-colors">
+        <button type="button" onclick="closeBulkModal()" aria-label="Close" class="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 text-cream/70 hover:text-white inline-flex items-center justify-center transition-colors">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <!-- Modal Body -->
       <div class="p-6 overflow-y-auto space-y-5 flex-1">
-        <!-- Step 1: File Upload Screen -->
+        <!-- Step 1: required field names + acknowledgement + upload -->
         <div id="bulk-step-upload">
-          <div class="flex items-center justify-between p-4 rounded-xl bg-indigo/10 border border-indigo/20 mb-5">
-            <div class="flex items-center gap-3">
-              <i data-lucide="download" class="w-5 h-5 text-[#7FA5FF]"></i>
-              <div>
-                <p class="text-xs font-bold text-white">Need the template?</p>
-                <p class="text-[11px] text-cream/60">Download our formatted Excel template with pre-filled examples.</p>
-              </div>
+          <div class="rounded-xl border border-white/10 bg-white/[0.03] p-4 mb-5">
+            <p class="text-sm font-bold text-white mb-1">1. Prepare your jobs with these field names</p>
+            <p class="text-xs text-cream/60 mb-3">Use exactly these names as column headers (Excel / CSV / Word table) or as <code class="text-mint">Field name: value</code> lines (Word / PDF / text). Fields marked <span class="text-rose font-bold">*</span> are required for every job.</p>
+            <div class="grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs" id="bulk-field-list">
+              {% for f in bulk_options.fields %}
+              <div class="flex gap-2"><span class="font-semibold text-white whitespace-nowrap">{{ f.label }}{% if f.required %} <span class="text-rose">*</span>{% endif %}</span><span class="text-cream/50">{{ f.help }}</span></div>
+              {% endfor %}
             </div>
-            <a href="{{ url_for('download_job_template') }}" class="btn btn-outline btn-sm font-semibold !py-1.5 text-xs text-white border-white/20 hover:bg-white/10">
-              Download Template (.xlsx)
-            </a>
+            <div class="flex flex-wrap items-center gap-2 mt-4">
+              <span class="text-xs text-cream/60 mr-1">Download a template:</span>
+              <a href="{{ url_for('download_job_template', fmt='xlsx') }}" class="btn btn-outline btn-sm !py-1 text-xs text-white border-white/20"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel</a>
+              <a href="{{ url_for('download_job_template', fmt='csv') }}" class="btn btn-outline btn-sm !py-1 text-xs text-white border-white/20"><i data-lucide="file-text" class="w-3.5 h-3.5"></i> CSV</a>
+              <a href="{{ url_for('download_job_template', fmt='docx') }}" class="btn btn-outline btn-sm !py-1 text-xs text-white border-white/20"><i data-lucide="file-type" class="w-3.5 h-3.5"></i> Word (save as PDF if you like)</a>
+              <a href="{{ url_for('download_job_template', fmt='txt') }}" class="btn btn-outline btn-sm !py-1 text-xs text-white border-white/20"><i data-lucide="file" class="w-3.5 h-3.5"></i> Text</a>
+            </div>
+            <label class="flex items-start gap-2 mt-4 text-xs text-cream/80 cursor-pointer">
+              <input type="checkbox" id="bulk-ack" class="mt-0.5 accent-emerald-500">
+              <span>I have prepared my jobs using the field names above, and I understand each job costs <strong class="text-white">A${{ job_price }} AUD</strong> (e.g. 10 jobs = A${{ job_price * 10 }} AUD).</span>
+            </label>
           </div>
 
-          <!-- Drag and drop zone -->
-          <div id="excel-dropzone" class="border-2 border-dashed border-white/20 hover:border-mint/50 rounded-2xl p-8 text-center cursor-pointer transition-colors bg-white/[0.02]">
-            <input type="file" id="excel-file-input" accept=".xlsx,.xls" class="hidden">
+          <p class="text-sm font-bold text-white mb-2">2. Upload your file</p>
+          <div id="excel-dropzone" class="border-2 border-dashed border-white/20 hover:border-mint/50 rounded-2xl p-8 text-center cursor-pointer transition-colors bg-white/[0.02] opacity-50" aria-disabled="true">
+            <input type="file" id="excel-file-input" accept=".xlsx,.csv,.docx,.pdf,.txt" class="hidden">
             <div class="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center bg-mint/15 text-mint mb-3">
               <i data-lucide="upload-cloud" class="w-7 h-7"></i>
             </div>
-            <p class="text-sm font-bold text-white">Click or drag & drop your Excel file here</p>
-            <p class="text-xs text-cream/50 mt-1">Supports .xlsx and .xls (up to 50 jobs per upload)</p>
+            <p class="text-sm font-bold text-white">Click or drag &amp; drop your file here</p>
+            <p class="text-xs text-cream/50 mt-1">.xlsx, .csv, .docx, .pdf or .txt &middot; max 5 MB &middot; up to {{ max_bulk_jobs }} jobs</p>
             <div id="selected-file-pill" class="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-mint/15 text-mint text-xs font-semibold" style="display:none">
               <i data-lucide="file-check" class="w-3.5 h-3.5"></i>
-              <span id="selected-file-name">filename.xlsx</span>
+              <span id="selected-file-name">file</span>
             </div>
           </div>
-
-          <div id="upload-error-box" class="p-3.5 rounded-xl bg-rose/15 border border-rose/30 text-rose text-xs mt-4" style="display:none"></div>
-
+          <div id="upload-error-box" class="p-3.5 rounded-xl bg-rose/15 border border-rose/30 text-rose text-xs mt-4" style="display:none" role="alert"></div>
           <div class="mt-6 flex justify-end">
-            <button type="button" id="btn-parse-excel" class="btn btn-primary px-6 py-2.5 font-bold" disabled>
-              <span>Extract & Preview Jobs</span>
-            </button>
+            <button type="button" id="btn-parse-excel" class="btn btn-primary px-6 py-2.5 font-bold" disabled>Read file &amp; auto-fill jobs</button>
           </div>
         </div>
 
-        <!-- Step 2: Extracted Preview & Inline Edit Screen -->
+        <!-- Step 2: auto-filled preview, editable, waits for confirmation -->
         <div id="bulk-step-preview" style="display:none">
-          <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center justify-between mb-3 gap-3 flex-wrap">
             <div>
-              <p class="text-xs text-cream/60">Review extracted jobs below. You can click into any field to edit before confirming.</p>
-              <p class="text-xs text-mint font-semibold mt-0.5" id="preview-count-label">0 jobs ready to upload</p>
+              <p class="text-sm font-bold text-white">3. Check the auto-filled jobs</p>
+              <p class="text-xs text-cream/60">Edit any field. Rows in red need fixing before you can continue.</p>
             </div>
-            <button type="button" onclick="resetBulkToUpload()" class="nx-link text-xs">
-              <i data-lucide="arrow-left" class="w-3 h-3"></i> Upload different file
-            </button>
+            <button type="button" onclick="resetBulkToUpload()" class="nx-link text-xs"><i data-lucide="arrow-left" class="w-3 h-3"></i> Upload a different file</button>
           </div>
+          <div id="preview-warnings-box" class="p-3 rounded-xl bg-amber/10 border border-amber/25 text-amber text-xs space-y-1 mb-3" style="display:none"></div>
+          <div id="preview-list" class="space-y-3 max-h-[46vh] overflow-y-auto pr-1"></div>
 
-          <!-- Preview Table with inline inputs -->
-          <div class="border border-white/10 rounded-xl overflow-hidden max-h-[360px] overflow-y-auto">
-            <table class="nx-table w-full text-xs">
-              <thead class="bg-navy/80 sticky top-0 z-10">
-                <tr>
-                  <th class="w-10">#</th>
-                  <th>Job Title *</th>
-                  <th>Industry</th>
-                  <th>Location</th>
-                  <th>Type / Mode</th>
-                  <th>Salary Range</th>
-                  <th class="w-12 text-center">Remove</th>
-                </tr>
-              </thead>
-              <tbody id="preview-tbody">
-                <!-- Dynamically populated rows -->
-              </tbody>
-            </table>
+          <div class="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-4 flex items-center justify-between gap-4 flex-wrap">
+            <div class="text-sm text-cream/80">
+              <span id="bulk-count">0</span> jobs &times; A${{ job_price }} =
+              <strong class="text-white text-lg font-display" id="bulk-total">A$0</strong> <span class="text-xs text-cream/50">AUD</span>
+              <p class="text-xs text-rose mt-1" id="bulk-issue-count" style="display:none"></p>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-cream/80 cursor-pointer">
+              <input type="checkbox" id="bulk-confirm-ack" class="accent-emerald-500"> I confirm these jobs are correct
+            </label>
           </div>
-
-          <div id="preview-warnings-box" class="p-3 rounded-xl bg-amber/10 border border-amber/25 text-amber text-xs space-y-1" style="display:none"></div>
-
-          <div class="flex items-center justify-between pt-4 border-t border-white/10 mt-4">
+          <div class="flex items-center justify-between pt-4 mt-2">
             <button type="button" onclick="closeBulkModal()" class="btn btn-outline btn-sm">Cancel</button>
-            <button type="button" id="btn-confirm-bulk" class="btn btn-accent px-6 py-2.5 font-bold" style="background:linear-gradient(135deg, #10B981, #059669);">
-              <i data-lucide="check-circle" class="w-4 h-4"></i> Confirm & Post All
+            <button type="button" id="btn-confirm-bulk" class="btn btn-accent px-6 py-2.5 font-bold" style="background:linear-gradient(135deg, #10B981, #059669);" disabled>
+              <i data-lucide="credit-card" class="w-4 h-4"></i> <span id="btn-confirm-label">Confirm &amp; pay</span>
             </button>
           </div>
         </div>
 
-        <!-- Step 3: Success Screen -->
+        <!-- Step 3: done (demo mode) -->
         <div id="bulk-step-success" class="text-center py-8" style="display:none">
           <div class="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 mx-auto flex items-center justify-center mb-4">
             <i data-lucide="check-check" class="w-8 h-8"></i>
           </div>
-          <h4 class="font-display font-bold text-xl text-white">Upload Complete!</h4>
-          <p class="text-sm text-cream/70 mt-1 max-w-md mx-auto" id="bulk-success-desc">All valid jobs have been posted and are now visible on the platform.</p>
+          <h4 class="font-display font-bold text-xl text-white">Jobs published</h4>
+          <p class="text-sm text-cream/70 mt-1 max-w-md mx-auto" id="bulk-success-desc"></p>
           <div id="bulk-skipped-notice" class="text-xs text-amber mt-3 max-w-sm mx-auto" style="display:none"></div>
-          <button type="button" onclick="location.reload()" class="btn btn-primary px-6 py-2.5 mt-6 font-bold">
-            Done & Refresh Dashboard
-          </button>
+          <button type="button" onclick="location.reload()" class="btn btn-primary px-6 py-2.5 mt-6 font-bold">Done</button>
         </div>
       </div>
     </div>
   </div>
 
   <!-- ================= DELETE JOB CONFIRMATION MODAL ================= -->
-  <div id="delete-job-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy/80 backdrop-blur-md" style="display:none" role="dialog" aria-modal="true">
+  <div id="delete-job-modal" class="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-navy/80 backdrop-blur-md" style="display:none" role="dialog" aria-modal="true">
     <div class="bg-[#0D153B] border border-white/15 rounded-2xl w-full max-w-md p-6 shadow-2xl text-center space-y-4">
       <div class="w-12 h-12 rounded-full bg-rose/15 text-rose mx-auto flex items-center justify-center">
         <i data-lucide="trash-2" class="w-6 h-6"></i>
@@ -404,7 +393,9 @@
     });
   })();
 
-  // --- Bulk Upload Modal Functionality ---
+  // --- Bulk Upload: fields -> acknowledge -> upload -> auto-fill -> edit -> confirm -> pay ---
+  const BULK = JSON.parse(document.getElementById('bulk-options').textContent);
+  const CSRF = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
   let selectedFile = null;
   let parsedJobsList = [];
   const bulkModal = document.getElementById('bulk-upload-modal');
@@ -413,6 +404,9 @@
   const parseBtn = document.getElementById('btn-parse-excel');
   const confirmBtn = document.getElementById('btn-confirm-bulk');
   const errBox = document.getElementById('upload-error-box');
+  const ack = document.getElementById('bulk-ack');
+  const confirmAck = document.getElementById('bulk-confirm-ack');
+  const money = (n) => 'A$' + Number(n).toLocaleString('en-AU', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
 
   const openBulkBtn = document.getElementById('btn-open-bulk-modal');
   if (openBulkBtn) {
@@ -422,178 +416,224 @@
       if (window.lucide) window.lucide.createIcons();
     });
   }
+  window.closeBulkModal = function () { bulkModal.style.display = 'none'; };
 
-  function closeBulkModal() {
-    bulkModal.style.display = 'none';
+  function syncAck() {
+    const on = ack.checked;
+    dropzone.classList.toggle('opacity-50', !on);
+    dropzone.setAttribute('aria-disabled', String(!on));
+    parseBtn.disabled = !(on && selectedFile);
   }
+  ack.addEventListener('change', syncAck);
 
-  function resetBulkToUpload() {
+  window.resetBulkToUpload = function () {
     selectedFile = null;
     parsedJobsList = [];
     fileInput.value = '';
     document.getElementById('selected-file-pill').style.display = 'none';
     errBox.style.display = 'none';
-    parseBtn.disabled = true;
     document.getElementById('bulk-step-upload').style.display = 'block';
     document.getElementById('bulk-step-preview').style.display = 'none';
     document.getElementById('bulk-step-success').style.display = 'none';
-  }
+    syncAck();
+  };
 
-  if (dropzone && fileInput) {
-    dropzone.addEventListener('click', () => fileInput.click());
-    dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('border-mint'); });
-    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('border-mint'));
-    dropzone.addEventListener('drop', (e) => {
-      e.preventDefault();
-      dropzone.classList.remove('border-mint');
-      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-        handleFileSelection(e.dataTransfer.files[0]);
-      }
-    });
-    fileInput.addEventListener('change', () => {
-      if (fileInput.files && fileInput.files[0]) {
-        handleFileSelection(fileInput.files[0]);
-      }
-    });
-  }
+  function showError(msg) { errBox.textContent = msg; errBox.style.display = 'block'; }
+
+  dropzone.addEventListener('click', () => { if (ack.checked) fileInput.click(); else showError('Please tick the box to confirm you used the field names above.'); });
+  dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('border-mint'); });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('border-mint'));
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('border-mint');
+    if (!ack.checked) { showError('Please tick the box to confirm you used the field names above.'); return; }
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFileSelection(e.dataTransfer.files[0]);
+  });
+  fileInput.addEventListener('change', () => { if (fileInput.files && fileInput.files[0]) handleFileSelection(fileInput.files[0]); });
 
   function handleFileSelection(file) {
-    const ext = file.name.split('.').pop().toLowerCase();
-    if (ext !== 'xlsx' && ext !== 'xls') {
-      errBox.textContent = 'Please select a valid Excel file (.xlsx or .xls)';
-      errBox.style.display = 'block';
-      return;
-    }
+    const ext = '.' + file.name.split('.').pop().toLowerCase();
+    if (!BULK.formats.includes(ext)) { showError('Please choose an Excel (.xlsx), CSV, Word (.docx), PDF or text (.txt) file.'); return; }
+    if (file.size > 5 * 1024 * 1024) { showError('The file is larger than 5 MB.'); return; }
     selectedFile = file;
     errBox.style.display = 'none';
     document.getElementById('selected-file-name').textContent = file.name;
     document.getElementById('selected-file-pill').style.display = 'inline-flex';
-    parseBtn.disabled = false;
+    syncAck();
     if (window.lucide) window.lucide.createIcons();
   }
 
-  if (parseBtn) {
-    parseBtn.addEventListener('click', async () => {
-      if (!selectedFile) return;
-      parseBtn.disabled = true;
-      parseBtn.innerHTML = 'Parsing spreadsheet...';
-      const fd = new FormData();
-      fd.append('file', selectedFile);
+  parseBtn.addEventListener('click', async () => {
+    if (!selectedFile || !ack.checked) return;
+    parseBtn.disabled = true;
+    parseBtn.textContent = 'Reading file…';
+    const fd = new FormData();
+    fd.append('file', selectedFile);
+    try {
+      const resp = await fetch('/api/employer/jobs/parse-upload', { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-CSRF-Token': CSRF } });
+      const data = await resp.json().catch(() => ({}));
+      if (!data.ok) { showError(data.error || 'We could not read that file.'); return; }
+      if (!(data.valid_jobs || []).length) { showError('No jobs were found in that file.'); return; }
+      parsedJobsList = data.valid_jobs;
+      renderPreview(data.errors || []);
+      document.getElementById('bulk-step-upload').style.display = 'none';
+      document.getElementById('bulk-step-preview').style.display = 'block';
+    } catch (err) {
+      showError('Network error while reading the file.');
+    } finally {
+      parseBtn.textContent = 'Read file & auto-fill jobs';
+      syncAck();
+    }
+  });
 
-      try {
-        const resp = await fetch('/api/employer/jobs/parse-excel', { method: 'POST', body: fd });
-        const data = await resp.json();
-        if (!data.ok) {
-          errBox.textContent = data.error || 'Failed to parse Excel file.';
-          errBox.style.display = 'block';
-          parseBtn.disabled = false;
-          parseBtn.innerHTML = 'Extract & Preview Jobs';
-          return;
-        }
-
-        parsedJobsList = data.valid_jobs || [];
-        renderPreviewTable(parsedJobsList, data.errors || []);
-        document.getElementById('bulk-step-upload').style.display = 'none';
-        document.getElementById('bulk-step-preview').style.display = 'block';
-        if (window.lucide) window.lucide.createIcons();
-      } catch (err) {
-        errBox.textContent = 'Network error while parsing spreadsheet.';
-        errBox.style.display = 'block';
-      } finally {
-        parseBtn.disabled = false;
-        parseBtn.innerHTML = 'Extract & Preview Jobs';
-      }
+  // Client-side check mirrors the server rules (the server checks again on confirm).
+  function localIssues(job) {
+    const issues = [];
+    BULK.fields.filter((f) => f.required).forEach((f) => {
+      const v = job[f.key];
+      if (v === undefined || v === null || String(v).trim() === '') issues.push(`${f.label} is required.`);
     });
+    if (job.industry && !BULK.industries.includes(job.industry)) issues.push('Choose an Industry.');
+    if (job.type && !BULK.job_types.includes(job.type)) issues.push('Choose a Job Type.');
+    if (job.mode && !BULK.work_modes.includes(job.mode)) issues.push('Choose a Work Mode.');
+    ['salary_min', 'salary_max'].forEach((k) => { if (String(job[k]).trim() !== '' && !/^\d+$/.test(String(job[k]).trim())) issues.push('Salary must be a whole number.'); });
+    return issues;
   }
 
-  function renderPreviewTable(jobs, warnings) {
-    const tbody = document.getElementById('preview-tbody');
-    tbody.innerHTML = '';
-    document.getElementById('preview-count-label').textContent = `${jobs.length} jobs ready to upload`;
+  function mkEl(tag, attrs, text) {
+    const n = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => n.setAttribute(k, v));
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  const inputCls = 'bg-black/30 border border-white/10 rounded px-2 py-1.5 text-white text-xs w-full focus:border-mint focus:outline-none';
 
+  function fieldInput(job, idx, key, label, kind, options) {
+    const wrap = mkEl('label', { class: 'block' });
+    wrap.appendChild(mkEl('span', { class: 'block text-[10px] uppercase tracking-wide text-cream/45 mb-0.5' }, label));
+    let input;
+    if (kind === 'select') {
+      input = mkEl('select', { class: inputCls });
+      input.appendChild(mkEl('option', { value: '' }, '— choose —'));
+      options.forEach((o) => { const opt = mkEl('option', { value: o }, o); if (o === job[key]) opt.selected = true; input.appendChild(opt); });
+    } else if (kind === 'textarea') {
+      input = mkEl('textarea', { class: inputCls, rows: '2' });
+      input.value = job[key] || '';
+    } else {
+      input = mkEl('input', { class: inputCls, type: kind === 'number' ? 'number' : (kind === 'date' ? 'date' : 'text') });
+      input.value = job[key] === undefined || job[key] === null ? '' : job[key];
+    }
+    input.addEventListener('input', () => { parsedJobsList[idx][key] = input.value; refreshSummary(); });
+    wrap.appendChild(input);
+    return wrap;
+  }
+
+  function renderPreview(warnings) {
+    const list = document.getElementById('preview-list');
+    list.innerHTML = '';
     const warnBox = document.getElementById('preview-warnings-box');
     if (warnings && warnings.length) {
-      warnBox.innerHTML = `<strong>Notices:</strong><br>` + warnings.map(w => `• ${w}`).join('<br>');
+      warnBox.innerHTML = '';
+      warnBox.appendChild(mkEl('strong', {}, 'Skipped while reading the file:'));
+      warnings.forEach((w) => warnBox.appendChild(mkEl('div', {}, '• ' + w)));
       warnBox.style.display = 'block';
     } else {
       warnBox.style.display = 'none';
     }
-
-    jobs.forEach((job, idx) => {
-      const tr = document.createElement('tr');
-      tr.className = 'hover:bg-white/[0.03] border-b border-white/5';
-      tr.innerHTML = `
-        <td class="text-cream/50">${idx + 1}</td>
-        <td><input type="text" value="${escapeHtml(job.title)}" data-idx="${idx}" data-field="title" class="bg-black/30 border border-white/10 rounded px-2 py-1 text-white text-xs w-full focus:border-mint focus:outline-none"></td>
-        <td><input type="text" value="${escapeHtml(job.industry)}" data-idx="${idx}" data-field="industry" class="bg-black/30 border border-white/10 rounded px-2 py-1 text-white text-xs w-28 focus:border-mint focus:outline-none"></td>
-        <td><input type="text" value="${escapeHtml(job.location)}" data-idx="${idx}" data-field="location" class="bg-black/30 border border-white/10 rounded px-2 py-1 text-white text-xs w-28 focus:border-mint focus:outline-none"></td>
-        <td><span class="text-cream/80">${escapeHtml(job.type)}</span> <small class="text-cream/40">· ${escapeHtml(job.mode)}</small></td>
-        <td><span class="text-cream/80">$${Number(job.salary_min).toLocaleString()} - $${Number(job.salary_max).toLocaleString()}</span></td>
-        <td class="text-center">
-          <button type="button" onclick="removePreviewJob(${idx})" class="text-rose/70 hover:text-rose p-1"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
-        </td>
-      `;
-      tbody.appendChild(tr);
+    parsedJobsList.forEach((job, idx) => {
+      if (Array.isArray(job.skills)) job.skills = job.skills.join(', ');
+      ['responsibilities', 'requirements', 'benefits'].forEach((k) => { if (Array.isArray(job[k])) job[k] = job[k].join(', '); });
+      const card = mkEl('div', { class: 'rounded-xl border border-white/10 bg-white/[0.02] p-3', 'data-job-card': String(idx) });
+      const head = mkEl('div', { class: 'flex items-center justify-between mb-2' });
+      head.appendChild(mkEl('span', { class: 'text-xs font-bold text-cream/70' }, `Job ${idx + 1}` + (job.row_number ? ` · from ${job.row_number}` : '')));
+      const rm = mkEl('button', { type: 'button', class: 'text-rose/70 hover:text-rose text-xs', 'aria-label': 'Remove job' }, 'Remove');
+      rm.addEventListener('click', () => { parsedJobsList.splice(idx, 1); renderPreview([]); });
+      head.appendChild(rm);
+      card.appendChild(head);
+      const grid = mkEl('div', { class: 'grid grid-cols-2 md:grid-cols-4 gap-2' });
+      const title = fieldInput(job, idx, 'title', 'Job Title *', 'text'); title.classList.add('col-span-2');
+      grid.appendChild(title);
+      const loc = fieldInput(job, idx, 'location', 'Location *', 'text'); loc.classList.add('col-span-2');
+      grid.appendChild(loc);
+      grid.appendChild(fieldInput(job, idx, 'industry', 'Industry *', 'select', BULK.industries));
+      grid.appendChild(fieldInput(job, idx, 'type', 'Job Type *', 'select', BULK.job_types));
+      grid.appendChild(fieldInput(job, idx, 'mode', 'Work Mode *', 'select', BULK.work_modes));
+      grid.appendChild(fieldInput(job, idx, 'experience', 'Experience', 'select', BULK.experience_levels));
+      grid.appendChild(fieldInput(job, idx, 'salary_min', 'Salary Min *', 'number'));
+      grid.appendChild(fieldInput(job, idx, 'salary_max', 'Salary Max *', 'number'));
+      grid.appendChild(fieldInput(job, idx, 'closing_date', 'Closing Date', 'date'));
+      grid.appendChild(fieldInput(job, idx, 'skills', 'Key Skills', 'text'));
+      const desc = fieldInput(job, idx, 'description', 'Job Description *', 'textarea'); desc.classList.add('col-span-2', 'md:col-span-4');
+      grid.appendChild(desc);
+      card.appendChild(grid);
+      card.appendChild(mkEl('div', { class: 'text-[11px] text-rose mt-2', 'data-issues': String(idx) }));
+      list.appendChild(card);
     });
-
-    tbody.querySelectorAll('input').forEach(input => {
-      input.addEventListener('change', (e) => {
-        const i = e.target.getAttribute('data-idx');
-        const f = e.target.getAttribute('data-field');
-        if (parsedJobsList[i]) parsedJobsList[i][f] = e.target.value;
-      });
-    });
+    confirmAck.checked = false;
+    refreshSummary();
     if (window.lucide) window.lucide.createIcons();
   }
 
-  window.removePreviewJob = function(idx) {
-    parsedJobsList.splice(idx, 1);
-    renderPreviewTable(parsedJobsList, []);
-  };
-
-  function escapeHtml(str) {
-    if (!str) return '';
-    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
-
-  if (confirmBtn) {
-    confirmBtn.addEventListener('click', async () => {
-      if (!parsedJobsList.length) {
-        alert('No jobs in list to upload.');
-        return;
-      }
-      confirmBtn.disabled = true;
-      confirmBtn.innerHTML = 'Uploading jobs...';
-
-      try {
-        const resp = await fetch('/api/employer/jobs/bulk-upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jobs: parsedJobsList })
-        });
-        const res = await resp.json();
-        if (res.ok) {
-          document.getElementById('bulk-step-preview').style.display = 'none';
-          document.getElementById('bulk-step-success').style.display = 'block';
-          document.getElementById('bulk-success-desc').textContent = `Successfully posted ${res.created_count} jobs to JOBFLEX!`;
-          if (res.skipped_count) {
-            const sn = document.getElementById('bulk-skipped-notice');
-            sn.textContent = `${res.skipped_count} job(s) were skipped as duplicates.`;
-            sn.style.display = 'block';
-          }
-          if (window.lucide) window.lucide.createIcons();
-        } else {
-          alert(res.error || 'Failed to upload jobs.');
-          confirmBtn.disabled = false;
-          confirmBtn.innerHTML = 'Confirm & Post All';
-        }
-      } catch (err) {
-        alert('Network error while uploading jobs.');
-        confirmBtn.disabled = false;
-        confirmBtn.innerHTML = 'Confirm & Post All';
-      }
+  function refreshSummary(serverIssues) {
+    let bad = 0;
+    parsedJobsList.forEach((job, idx) => {
+      const issues = (serverIssues && serverIssues[idx]) || localIssues(job);
+      const box = document.querySelector(`[data-issues="${idx}"]`);
+      const card = document.querySelector(`[data-job-card="${idx}"]`);
+      if (box) box.textContent = issues.join(' ');
+      if (card) card.classList.toggle('border-rose/60', issues.length > 0);
+      if (issues.length) bad += 1;
     });
+    const n = parsedJobsList.length;
+    const total = Math.round(n * BULK.unit_price * 100) / 100;
+    document.getElementById('bulk-count').textContent = n;
+    document.getElementById('bulk-total').textContent = money(total);
+    document.getElementById('btn-confirm-label').textContent = BULK.stripe ? `Confirm & pay ${money(total)} AUD` : `Confirm & publish ${n} job${n === 1 ? '' : 's'}`;
+    const issueLine = document.getElementById('bulk-issue-count');
+    issueLine.textContent = bad ? `${bad} job${bad === 1 ? '' : 's'} need fixing.` : '';
+    issueLine.style.display = bad ? 'block' : 'none';
+    confirmBtn.disabled = !(n > 0 && bad === 0 && confirmAck.checked);
   }
+  confirmAck.addEventListener('change', () => refreshSummary());
+
+  async function postJSON(url, body) {
+    const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF }, body: JSON.stringify(body) });
+    return [resp, await resp.json().catch(() => ({}))];
+  }
+
+  confirmBtn.addEventListener('click', async () => {
+    if (confirmBtn.disabled) return;
+    confirmBtn.disabled = true;
+    const label = document.getElementById('btn-confirm-label');
+    label.textContent = 'Saving jobs…';
+    try {
+      const [, saved] = await postJSON('/api/employer/jobs/bulk-upload', { jobs: parsedJobsList });
+      if (!saved.ok) {
+        if (saved.invalid) {
+          const map = {};
+          saved.invalid.forEach((it) => { map[it.index - 1] = it.issues; });
+          refreshSummary(map);
+        }
+        throw new Error(saved.error || 'Could not save the jobs.');
+      }
+      label.textContent = BULK.stripe ? 'Opening secure payment…' : 'Publishing…';
+      const [, paid] = await postJSON('/api/payments/bulk-checkout', { job_ids: saved.created_ids });
+      if (!paid.ok) throw new Error(paid.error || 'Payment could not be started.');
+      if (paid.stripe && paid.url) { window.location.assign(paid.url); return; }
+      document.getElementById('bulk-step-preview').style.display = 'none';
+      document.getElementById('bulk-step-success').style.display = 'block';
+      document.getElementById('bulk-success-desc').textContent = `${paid.published} job${paid.published === 1 ? '' : 's'} published (${paid.count} × ${money(paid.unit_price)} = ${money(paid.total)} AUD — demo mode, no card was charged).`;
+      if (saved.skipped_count) {
+        const sn = document.getElementById('bulk-skipped-notice');
+        sn.textContent = `${saved.skipped_count} job(s) were skipped because the same title is already live.`;
+        sn.style.display = 'block';
+      }
+      if (window.lucide) window.lucide.createIcons();
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(err.message, { icon: 'alert-circle' }); else alert(err.message);
+      refreshSummary();
+    }
+  });
 
   // --- Delete Job Confirmation ---
   let jobToDeleteId = null;
@@ -618,7 +658,7 @@
       confirmDeleteBtn.disabled = true;
       confirmDeleteBtn.textContent = 'Deleting...';
       try {
-        const resp = await fetch(`/api/employer/jobs/${jobToDeleteId}/delete`, { method: 'POST' });
+        const resp = await fetch(`/api/employer/jobs/${jobToDeleteId}/delete`, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': CSRF } });
         const res = await resp.json();
         if (res.ok) {
           const row = document.getElementById(`job-row-${jobToDeleteId}`);

@@ -101,7 +101,7 @@ class Task13FeaturesTest(unittest.TestCase):
 
         # Attempt to delete via admin endpoint as guest
         res_admin = client.post("/api/admin/jobs/1000/delete")
-        self.assertEqual(res_admin.status_code, 403)
+        self.assertEqual(res_admin.status_code, 404)   # admin APIs are invisible to non-admins
 
 
 if __name__ == "__main__":

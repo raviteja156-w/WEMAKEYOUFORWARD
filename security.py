@@ -29,15 +29,19 @@ def install_security(app):
 
     @app.before_request
     def basic_rate_limit():
-        # Conservative per-IP request limit for authentication and mutation endpoints.
+        # Per-IP limit on credential endpoints only (sign in / register / password reset / admin sign-in).
+        # Normal page views are NOT limited here: many real users can share one office/mobile-carrier IP, and
+        # the old rule (every /seeker and /employer page, 60 a minute) returned 429 to them under load.
         path = request.path.lower()
-        if path.startswith(("/auth", "/login", "/register", "/api/auth", "/seeker", "/employer")):
+        if request.method == "POST" and (
+                path.endswith(("/login", "/register", "/forgot", "/verify")) or "/reset" in path
+                or path.startswith(("/auth", "/api/auth"))):
             now = time.time()
             key = (request.remote_addr or "unknown", path)
             q = _hits[key]
             while q and now - q[0] > 60:
                 q.popleft()
-            if len(q) >= int(os.getenv("AUTH_RATE_LIMIT_PER_MINUTE", "60")):
+            if len(q) >= int(os.getenv("AUTH_RATE_LIMIT_PER_MINUTE", "20")):
                 abort(429)
             q.append(now)
             if len(_hits) > 10000:

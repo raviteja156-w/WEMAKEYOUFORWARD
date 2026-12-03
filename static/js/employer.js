@@ -9,7 +9,7 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) throw new Error(data.error || 'Payment could not be started.');
   if (data.stripe && data.url) { window.location.assign(data.url); return 'redirect'; }
-  const demo = await fetch('/api/checkout', { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ package: pkg }) });
+  const demo = await fetch('/api/checkout', { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ package: pkg, job_id: jobId || null }) });
   const d2 = await demo.json().catch(() => ({}));
   if (!demo.ok || !d2.ok) throw new Error(d2.error || 'Could not publish the job.');
   return 'published';
@@ -22,7 +22,6 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
   const form = document.getElementById('post-job-form');
   if (!form) return;
 
-  const PACKAGE_PRICES = { basic: 19, featured: 39, urgent: 69, premium: 129 };
   let currentStep = 1;
   const totalSteps = 4;
 
@@ -66,29 +65,32 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
     backBtn.classList.toggle('invisible', step === 1);
     nextBtn.classList.toggle('hidden', step === totalSteps);
     submitBtn.classList.toggle('hidden', step !== totalSteps);
-    if (step === totalSteps) updatePaymentTotal();
+    if (step === 3) fillReview();
     updateStepper();
   }
 
-  function selectedPackage() {
-    const checked = form.querySelector('input[name=package]:checked');
-    return checked ? checked.value : 'featured';
-  }
+  // One flat fee per job post (AUD). The price on screen is display-only: the server sets the real amount.
+  function selectedPackage() { return 'standard'; }
 
-  function updatePaymentTotal() {
-    const pkg = selectedPackage();
-    document.getElementById('payment-total').textContent = `$${PACKAGE_PRICES[pkg]}`;
-  }
-
-  function highlightPackages() {
-    document.querySelectorAll('.package-option').forEach((el) => {
-      const radio = el.querySelector('input[type=radio]');
-      el.classList.toggle('border-indigo', radio.checked);
-      el.classList.toggle('bg-indigo/5', radio.checked);
+  // Step 3: show what the employer entered so they can confirm it before paying.
+  function fillReview() {
+    const box = document.getElementById('review-summary');
+    if (!box) return;
+    const fd = new FormData(form);
+    const salary = (fd.get('salary_min') || fd.get('salary_max')) ? `${fd.get('salary_min') || '—'} – ${fd.get('salary_max') || '—'}` : '';
+    const rows = [
+      ['Job title', fd.get('title')], ['Location', fd.get('location')], ['Industry', fd.get('industry')],
+      ['Employment type', fd.get('type')], ['Work mode', fd.get('mode')], ['Experience', fd.get('experience')],
+      ['Salary', salary], ['Closing date', fd.get('closing_date')], ['Key skills', fd.get('skills')],
+    ];
+    box.innerHTML = '';
+    rows.forEach(([k, v]) => {
+      const dt = document.createElement('dt'); dt.className = 'text-ink/50'; dt.textContent = k;
+      const dd = document.createElement('dd'); dd.className = 'text-navy font-medium break-words';
+      dd.textContent = (v || '').toString().trim() || '—';
+      box.append(dt, dd);
     });
   }
-  document.querySelectorAll('input[name=package]').forEach((r) => r.addEventListener('change', () => { highlightPackages(); updatePaymentTotal(); }));
-  highlightPackages();
 
   function validateStep(step) {
     if (step === 1) {
@@ -122,8 +124,10 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
     const fd = new FormData(form);
     const payload = Object.fromEntries(fd.entries());
     try {
+      const meta = document.querySelector('meta[name="csrf-token"]');
       const res = await fetch('/api/post-job', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': meta ? meta.content : '' }, body: JSON.stringify(payload),
       });
       const created = await res.json();
       if (!res.ok || !created.ok) throw new Error(created.error || 'Could not save the job.');

@@ -25,7 +25,6 @@ class NexoraPageSmokeTests(unittest.TestCase):
             "/seeker/login",
             "/seeker/register",
             "/seeker/forgot",
-            "/admin",
         ]
         for url in pages:
             with self.subTest(url=url):

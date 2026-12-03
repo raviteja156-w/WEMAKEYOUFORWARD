@@ -1,3 +1,17 @@
+// Every admin API call carries the CSRF token (the server rejects admin POSTs without it).
+(function () {
+  const token = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = function (url, opts) {
+    opts = opts || {};
+    if (typeof url === 'string' && url.startsWith('/api/admin/')) {
+      opts.headers = Object.assign({}, opts.headers || {}, { 'X-CSRF-Token': token });
+      opts.credentials = 'same-origin';
+    }
+    return nativeFetch(url, opts);
+  };
+})();
+
 (function () {
   const STATUS_CHIP_CLASS = {
     Approved: 'chip chip-mint',
