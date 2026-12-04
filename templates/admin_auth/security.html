@@ -1,0 +1,43 @@
+{% extends "admin_auth/_layout.html" %}
+{% block page_title %}My security{% endblock %}
+{% block width %}max-w-5xl{% endblock %}
+{% block admin_body %}
+{% include "admin_auth/_nav.html" %}
+<p id="jf-page-msg" class="mb-4" hidden role="status"></p>
+<div class="grid md:grid-cols-2 gap-6">
+  <section class="card p-6">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="font-display font-semibold text-lg text-navy">My passkeys</h2>
+      <button type="button" class="btn btn-primary btn-sm" data-jf-action="add-passkey"><i data-lucide="plus" class="w-4 h-4"></i> Add passkey</button>
+    </div>
+    <ul class="divide-y divide-grey-line">
+      {% for c in creds %}
+      <li class="py-3 flex items-center gap-3">
+        <i data-lucide="fingerprint" class="w-5 h-5 text-indigo"></i>
+        <div class="min-w-0 flex-1">
+          <p class="text-sm font-semibold text-navy truncate">{{ c.name }}</p>
+          <p class="text-[11px] text-ink/50">{{ 'Synced passkey' if c.synced else 'Device-bound passkey' }}
+            · added {{ c.created_at|int|admin_dt }}{% if c.last_used_at %} · last used {{ c.last_used_at|int|admin_dt }}{% endif %}</p>
+        </div>
+        {% if creds|length > 1 %}
+        <button type="button" class="btn btn-outline btn-sm" data-jf-action="revoke" data-url="/api/security/passkeys/{{ c.id }}/revoke"
+                data-confirm="Revoke the passkey '{{ c.name }}'? It will stop working immediately.">Revoke</button>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="text-[11px] text-ink/50 mt-3">Adding or revoking a passkey asks you to confirm with an existing passkey first.</p>
+  </section>
+  <section class="card p-6">
+    <h2 class="font-display font-semibold text-lg text-navy mb-2">Recovery codes</h2>
+    <p class="text-sm text-ink/60 mb-4">{{ me.recovery_left }} unused code(s) left. Generating new codes invalidates all old ones.</p>
+    <button type="button" class="btn btn-outline btn-sm" data-jf-action="recovery-codes"
+            data-confirm="Create new recovery codes? Your current codes will stop working.">Generate new codes</button>
+    {% with with_continue=False %}{% include "admin_auth/_codes.html" %}{% endwith %}
+    <h2 class="font-display font-semibold text-lg text-navy mt-8 mb-2">Sessions</h2>
+    <p class="text-sm text-ink/60 mb-4">Sign out every other browser where your admin account is signed in.</p>
+    <button type="button" class="btn btn-outline btn-sm" data-jf-action="sessions" data-url="/api/security/sessions/revoke-all"
+            data-confirm="Sign out all other admin sessions?">Sign out everywhere else</button>
+  </section>
+</div>
+{% endblock %}

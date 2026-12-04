@@ -8,3 +8,11 @@ openpyxl>=3.1.0
 cryptography>=43.0.0
 
 stripe>=10.0.0,<18.0.0
+
+# --- Admin authentication (passkeys + TOTP; storage/keys in Azure, never Supabase) ---
+webauthn==2.7.1            # WebAuthn / FIDO2 server verification (py_webauthn, Duo Labs)
+pyotp==2.9.0               # RFC 6238 TOTP
+qrcode==8.2                # TOTP enrollment QR code (rendered server-side as SVG)
+azure-data-tables==12.7.0  # admin store: Azure Table Storage
+azure-identity>=1.17,<2.0  # managed identity for Table Storage / Key Vault
+azure-keyvault-secrets>=4.8,<5.0

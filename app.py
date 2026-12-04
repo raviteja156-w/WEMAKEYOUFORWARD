@@ -25,6 +25,7 @@ import encryption
 import geo
 import payments
 import admin_auth
+import admin_routes
 import settings_store
 import validators as v
 import excel_service
@@ -73,6 +74,20 @@ app.register_blueprint(payments.bp)
 
 
 ADMIN_PATH = admin_auth.url_path()      # secret admin URL prefix (see admin_auth.py)
+# Admin sign-in (passkey + mandatory TOTP), one-time setup, invitations, devices, admin management, audit.
+app.register_blueprint(admin_routes.create_blueprint(ADMIN_PATH))
+
+# Permission (and fresh passkey re-check for critical actions) required by each existing /api/admin endpoint.
+# Any /api/admin endpoint missing from this map is Super-Admin-only (fail safe).
+ADMIN_API_RULES = {
+    "api_admin_location_scope": ("settings.manage", True),
+    "api_moderate": ("jobs.moderate", False),
+    "api_resolve_report": ("jobs.moderate", False),
+    "api_admin_delete_application": ("applications.manage", True),
+    "api_admin_delete_resume": ("users.manage", True),
+    "api_admin_delete_job": ("jobs.delete", True),
+    "api_admin_delete_user": ("users.manage", True),
+}
 
 
 def current_role():
@@ -156,6 +171,28 @@ def guard_admin_area():
         admin_auth.require_admin()
         if request.method != "GET":
             payments.guard_json()            # admin actions need the CSRF token as well as the session
+        perm, needs_reauth = ADMIN_API_RULES.get(request.endpoint, ("__super_admin__", True))
+        allowed = (admin_auth.has_permission(perm) if perm != "__super_admin__"
+                   else (admin_auth.current_admin() or {}).get("role") == "super_admin")
+        if not allowed:
+            admin_auth.audit("permission-denied", status="denied", endpoint=request.endpoint, permission=perm)
+            return jsonify({"ok": False, "error": "You do not have permission for this action."}), 403
+        if needs_reauth and request.method != "GET" and not admin_auth.reauth_fresh():
+            return jsonify({"ok": False, "error": "Confirm it's you with your passkey to continue.",
+                            "reauth_required": True}), 401
+
+
+@app.after_request
+def audit_admin_api(resp):
+    """Every state-changing admin API call is written to the admin audit log (never request bodies)."""
+    if request.path.startswith("/api/admin/") and request.method != "GET" and resp.status_code not in (401, 404):
+        details = {k: v for k, v in (request.view_args or {}).items()}
+        body = request.get_json(silent=True) if request.is_json else None
+        if isinstance(body, dict):
+            details.update({k: body[k] for k in ("action", "scope") if k in body})
+        admin_auth.audit(f"api:{request.endpoint}", status="success" if resp.status_code < 400 else "failure",
+                         http_status=resp.status_code, **details)
+    return resp
 
 
 # -------------------------------------------------------- skip demo routes --
@@ -362,93 +399,15 @@ def applicants():
     return render_template("applicants.html", grouped=grouped, stages=data.STAGES)
 
 
-# --- Admin (secret URL, password + mandatory 2FA) -------------------------------
-ADMIN_LOCK_MSG = "Too many attempts. Try again in 15 minutes."
-
-
-def _admin_locked(email):
-    return (auth_common.is_locked(auth_common.lock_key("admin", email)) or
-            auth_common.is_locked(auth_common.lock_key("admin-ip", "*")))
-
-
-def _admin_fail(email):
-    auth_common.record_failure(auth_common.lock_key("admin", email))
-    auth_common.record_failure(auth_common.lock_key("admin-ip", "*"))
-
-
-@app.route(f"/{ADMIN_PATH}/login", methods=["GET", "POST"])
-def admin_login():
-    if admin_auth.is_admin():
-        return redirect(url_for("admin"))
-    status = 200
-    if request.method == "POST":
-        email = (request.form.get("email") or "").strip().lower()[:254]
-        password = request.form.get("password") or ""
-        status = 401
-        if auth_common.csrf_failed():
-            flash("Your session expired. Please try again.", "error")
-        elif _admin_locked(email):
-            admin_auth.audit("login-locked", email)
-            flash(ADMIN_LOCK_MSG, "error")
-            status = 429
-        else:
-            acct = admin_auth.check_password(email, password)
-            if acct and acct.get("totp_secret"):
-                session["admin_pending"] = {"email": email, "ts": int(time.time())}
-                admin_auth.audit("password-ok", email)
-                return redirect(url_for("admin_verify"))
-            if acct:
-                app.logger.error("Admin %s has no ADMIN_TOTP_SECRET - 2FA is mandatory, login refused.", email)
-            _admin_fail(email)
-            admin_auth.audit("login-failed", email)
-            flash("Incorrect email or password.", "error")
-    return render_template("admin_login.html", step="password"), status
-
-
-@app.route(f"/{ADMIN_PATH}/verify", methods=["GET", "POST"])
-def admin_verify():
-    pending = session.get("admin_pending") or {}
-    email = pending.get("email") or ""
-    if not email or time.time() - int(pending.get("ts") or 0) > admin_auth.PENDING_TIMEOUT:
-        session.pop("admin_pending", None)
-        if request.method == "POST":
-            flash("That took too long. Please sign in again.", "error")
-        return redirect(url_for("admin_login"))
-    status = 200
-    if request.method == "POST":
-        status = 401
-        acct = admin_auth.accounts().get(email) or {}
-        if auth_common.csrf_failed():
-            flash("Your session expired. Please try again.", "error")
-        elif _admin_locked(email):
-            session.pop("admin_pending", None)
-            admin_auth.audit("2fa-locked", email)
-            flash(ADMIN_LOCK_MSG, "error")
-            return redirect(url_for("admin_login"))
-        elif admin_auth.verify_totp(acct.get("totp_secret"), request.form.get("code"), email=email):
-            auth_common.clear_failures(auth_common.lock_key("admin", email))
-            admin_auth.start_session(email)
-            admin_auth.audit("login-success", email)
-            return redirect(url_for("admin"))
-        else:
-            _admin_fail(email)
-            admin_auth.audit("2fa-failed", email)
-            flash("That code is not valid. Enter the current 6-digit code from your authenticator app.", "error")
-    return render_template("admin_login.html", step="code", email=email), status
-
-
-@app.post(f"/{ADMIN_PATH}/logout")
-def admin_logout():
-    if not auth_common.csrf_failed():
-        admin_auth.audit("logout", session.get("admin_email"))
-        session.clear()
-    return redirect(url_for("index"))
-
-
+# --- Admin dashboard (sign-in lives in admin_routes.py: passkey + mandatory TOTP) ----------
 @app.route(f"/{ADMIN_PATH}")
 def admin():
     if not admin_auth.is_admin():
-        return redirect(url_for("admin_login"))
+        return redirect(url_for("adminauth.login"))
+    me = admin_auth.current_admin()
+    if not admin_auth.has_permission("dashboard.view", me):
+        return render_template("404.html"), 404
+    can = lambda perm: admin_auth.has_permission(perm, me)  # noqa: E731
     every_job = [j for j in data.all_jobs() if j["status"] != "Draft"]
     live_jobs = [j for j in every_job if j["status"] == "Approved"]
     pending_jobs = [j for j in every_job if j["status"] == "Pending"]
@@ -456,17 +415,20 @@ def admin():
     stats = job_store.platform_stats()
     seekers = []
     employers = []
-    try:
-        seekers = db.get_db().table("seekers").select("id, email, full_name, plan, created_at").order("created_at", desc=True).limit(20).execute().data or []
-        seekers = [encryption.decrypt_row("seekers", r) for r in seekers]
-        employers = db.get_db().table("employers").select("id, email, created_at, companies(name, registered_name)").order("created_at", desc=True).limit(20).execute().data or []
-    except Exception:
-        pass
+    if can("users.manage"):                 # personal data is only loaded for admins allowed to manage users
+        try:
+            seekers = db.get_db().table("seekers").select("id, email, full_name, plan, created_at").order("created_at", desc=True).limit(20).execute().data or []
+            seekers = [encryption.decrypt_row("seekers", r) for r in seekers]
+            employers = db.get_db().table("employers").select("id, email, created_at, companies(name, registered_name)").order("created_at", desc=True).limit(20).execute().data or []
+        except Exception:
+            pass
     return render_template("admin.html", stats=stats, live_jobs=live_jobs,
                             pending_jobs=pending_jobs, rejected_jobs=rejected_jobs,
                             all_jobs=every_job, reports=job_store.reports(), revenue=stats["revenue_month"],
-                            seekers=seekers, employers=employers, applications=job_store.admin_applications(60),
-                            location_scope=settings_store.location_scope(), location_scopes=settings_store.SCOPES)
+                            seekers=seekers, employers=employers,
+                            applications=job_store.admin_applications(60) if can("applications.manage") else [],
+                            location_scope=settings_store.location_scope(), location_scopes=settings_store.SCOPES,
+                            me=admin_auth.public_admin(me), can=can, admin_base=f"/{ADMIN_PATH}")
 
 
 @app.post("/api/admin/settings/location-scope")
@@ -815,26 +777,64 @@ def admin_url_command():
         click.echo("WARNING: neither ADMIN_URL_PATH nor SECRET_KEY is set, so this URL changes on every restart.")
 
 
-@app.cli.command("admin-setup")
-@click.option("--email", prompt=True, help="Admin email address")
-def admin_setup_command(email):
-    """Create the values for a new admin (password hash + 2FA secret). Nothing is stored by this command."""
-    import click
-    from werkzeug.security import generate_password_hash
-    email = email.strip().lower()
-    password = click.prompt("New admin password (min 14 characters)", hide_input=True, confirmation_prompt=True)
-    if len(password) < 14:
-        raise click.ClickException("Use at least 14 characters.")
-    secret = admin_auth.new_totp_secret()
-    entry = {"email": email, "password_hash": generate_password_hash(password), "totp_secret": secret}
-    click.echo("\n1) Add this admin to the server environment (keep it secret), either as one entry of ADMIN_ACCOUNTS:")
-    click.echo("   " + json.dumps(entry))
-    click.echo("   or, for a single admin:")
-    click.echo(f"   ADMIN_EMAIL={email}\n   ADMIN_PASSWORD_HASH={entry['password_hash']}\n   ADMIN_TOTP_SECRET={secret}")
-    click.echo("\n2) In Google Authenticator / Microsoft Authenticator / Authy / 1Password choose 'Enter a setup key':")
-    click.echo(f"   account: {email}   key: {secret}   (time based)")
-    click.echo(f"   or open this link on the phone: {admin_auth.otpauth_uri(email, secret)}")
-    click.echo("\n3) Sign in at the secret URL from:  flask --app app admin-url")
+def _cli_request_context():
+    base = (os.environ.get("PUBLIC_BASE_URL") or "http://localhost:5000").rstrip("/")
+    return app.test_request_context("/", base_url=base, environ_base={"REMOTE_ADDR": "cli"})
+
+
+@app.cli.command("admin-status")
+def admin_status_command():
+    """Check the admin authentication configuration (store, key, WebAuthn) and whether setup is closed."""
+    import admin_store
+    with _cli_request_context():
+        click.echo(f"Admin store backend : {admin_store.backend_name()}  (production={admin_store.is_production()})")
+        problems = admin_auth.config_problems()
+        for p in problems:
+            click.echo(f"PROBLEM: {p}")
+        if not problems:
+            click.echo("Configuration       : OK")
+        try:
+            init = admin_auth.init_record()
+            click.echo("Initial setup       : " + ("CLOSED (initialized " +
+                       time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(init["initialized_at"])) + ")"
+                       if init else ("CLOSED (active Super Admin exists)" if admin_auth.is_initialized() else "OPEN")))
+            admins = admin_auth.list_admins()
+            click.echo(f"Administrators      : {sum(1 for a in admins if a.get('status') == 'active')} active, {len(admins)} total")
+        except Exception as exc:
+            click.echo(f"Store not reachable : {type(exc).__name__} - admin sign-in fails closed until fixed.")
+        click.echo(f"Setup token set     : {admin_auth.setup_token_configured()}")
+
+
+@app.cli.command("admin-setup-token")
+def admin_setup_token_command():
+    """Print a new random value for ADMIN_SETUP_TOKEN (store it as an App Service setting, never in git)."""
+    click.echo(secrets.token_urlsafe(36))
+
+
+@app.cli.command("admin-emergency-reset")
+@click.option("--email", prompt=True, help="Email of the administrator who lost every passkey AND authenticator")
+def admin_emergency_reset_command(email):
+    """BREAK-GLASS: reset one admin's passkeys + TOTP and print a 1-hour single-use re-enrollment link.
+
+    Works only from a shell on the server (Render Shell / App Service SSH), protected by the hosting account.
+    It never reopens the initial registration and is always written to the audit log."""
+    with _cli_request_context():
+        target = admin_auth.get_admin_by_email(email)
+        if not target or target.get("status") in ("setup_pending",):
+            raise click.ClickException("No registered administrator with that email.")
+        click.echo(f"About to RESET {target['email']} ({admin_auth.ROLES.get(target.get('role'))}): all passkeys, "
+                   "the authenticator secret and recovery codes will be removed.")
+        if click.prompt("Type RESET to continue") != "RESET":
+            raise click.ClickException("Cancelled.")
+        target, token = admin_auth.reset_enrollment(target["id"], "cli-emergency", hours=1)
+        admin_auth.audit("emergency-reset", email="cli-emergency", target=target["email"])
+        admin_auth.notify(target, "Emergency reset of your JOBFLEX admin sign-in",
+                          "Your passkeys and authenticator app were reset from the server console.")
+        admin_auth.notify_super_admins("JOBFLEX admin emergency reset",
+                                       f"An emergency reset was run for {target['email']} from the server console.",
+                                       exclude=target["id"])
+        click.echo("\nSingle-use re-enrollment link (valid 1 hour - open it on the admin's own device):")
+        click.echo(admin_auth.invite_url(token))
 
 
 # Optional: auto-create the demo employer on boot (handy on hosts with an ephemeral database).

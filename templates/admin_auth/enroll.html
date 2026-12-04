@@ -1,0 +1,60 @@
+{% extends "admin_auth/_layout.html" %}
+{% block page_title %}Secure your admin account{% endblock %}
+{% block admin_body %}
+<div id="jf-admin-enroll" class="card p-8 md:p-10 shadow-xl">
+  <div class="text-center mb-6">
+    <span class="icon-badge icon-badge-indigo w-12 h-12 mx-auto mb-3">
+      <i data-lucide="{{ 'fingerprint' if step == 'passkey' else 'smartphone' }}" class="w-6 h-6"></i></span>
+    <h1 class="font-display text-2xl font-bold text-navy">
+      {% if mode == 'recover' %}Account recovery{% elif step == 'passkey' %}Create your passkey{% else %}Set up your authenticator app{% endif %}
+    </h1>
+    <p class="text-xs text-ink/60 mt-1">{{ who.name }} · {{ who.email }} · {{ who.role_label }}</p>
+  </div>
+  {% if mode != 'recover' %}
+  <ol class="flex justify-between text-[11px] font-semibold mb-6" aria-label="Progress">
+    {% for label in steps %}
+      {% set idx = loop.index0 %}{% set current = 1 if step == 'passkey' else 2 %}
+      <li class="flex-1 text-center {{ 'text-indigo' if idx == current else ('text-emerald-700' if idx < current else 'text-ink/40') }}">
+        {{ '✓ ' if idx < current }}{{ label }}</li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+
+  <p id="jf-enroll-msg" class="mb-4" hidden role="alert"></p>
+
+  {% if step == 'passkey' %}
+    <p class="text-sm text-ink/70 mb-4">Your device will ask you to confirm with <strong>fingerprint</strong>, <strong>Face ID / face unlock</strong>
+      or your <strong>device PIN</strong>. That check happens only on your device — JOBFLEX never receives fingerprint or face data,
+      only a cryptographic public key.</p>
+    <label for="jf-device-name" class="block text-xs font-semibold uppercase tracking-wider text-ink/70 mb-1.5">Name this device (optional)</label>
+    <input id="jf-device-name" type="text" maxlength="60" placeholder="e.g. Work laptop"
+           class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white mb-4">
+    {% if mode == 'recover' %}
+    <label class="flex items-center gap-2 text-xs text-ink/70 mb-4"><input type="checkbox" id="jf-revoke-others" checked>
+      Revoke all my other passkeys (recommended if a device was lost or stolen)</label>
+    {% endif %}
+    <button type="button" id="jf-enroll-passkey" class="btn btn-primary w-full py-3 flex items-center justify-center gap-2">
+      <i data-lucide="fingerprint" class="w-4 h-4"></i> Create passkey on this device
+    </button>
+  {% else %}
+    <div id="jf-qr-block">
+      <p class="text-sm text-ink/70 mb-4">Scan this QR code with Google Authenticator, Microsoft Authenticator or another TOTP app.</p>
+      <img src="{{ qr }}" alt="Authenticator QR code" width="220" height="220" class="mx-auto bg-white rounded-xl p-2 mb-3">
+      <details class="text-xs text-ink/60 mb-5">
+        <summary class="cursor-pointer text-indigo">Can't scan? Enter this key manually</summary>
+        <p class="font-mono text-sm text-navy break-all mt-2 select-all">{{ manual_key }}</p>
+        <p class="mt-1">Type: time-based · 6 digits · 30 seconds</p>
+      </details>
+    </div>
+    <form id="jf-enroll-totp" class="space-y-4" autocomplete="off">
+      <label for="jf-enroll-code" class="block text-xs font-semibold uppercase tracking-wider text-ink/70">6-digit code from the app</label>
+      <input id="jf-enroll-code" type="text" required inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code"
+             placeholder="123 456" class="w-full text-center tracking-[0.4em] text-lg font-semibold border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+      <button type="submit" class="btn btn-primary w-full py-3 flex items-center justify-center gap-2">
+        <i data-lucide="shield-check" class="w-4 h-4"></i> Verify and finish
+      </button>
+    </form>
+    {% with with_continue=True %}{% include "admin_auth/_codes.html" %}{% endwith %}
+  {% endif %}
+</div>
+{% endblock %}

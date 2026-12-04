@@ -1,0 +1,10 @@
+{% extends "admin_auth/_layout.html" %}
+{% block page_title %}Not authorised{% endblock %}
+{% block admin_body %}
+<div class="card p-8 text-center">
+  <span class="icon-badge icon-badge-rose w-12 h-12 mx-auto mb-3"><i data-lucide="lock" class="w-6 h-6"></i></span>
+  <h1 class="font-display text-xl font-bold text-navy mb-2">403 — Not authorised</h1>
+  <p class="text-sm text-ink/60">Initial administrator registration has been completed and is permanently closed.
+    New administrators are added by invitation only.</p>
+</div>
+{% endblock %}

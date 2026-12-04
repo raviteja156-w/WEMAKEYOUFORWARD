@@ -1,0 +1,12 @@
+{# Signed-in admin navigation. Expects: me, can(perm), admin_base #}
+<nav class="flex flex-wrap items-center gap-2 mb-8" aria-label="Admin">
+  <a href="{{ admin_base }}" class="btn btn-outline btn-sm"><i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard</a>
+  <a href="{{ admin_base }}/security" class="btn btn-outline btn-sm"><i data-lucide="fingerprint" class="w-4 h-4"></i> My security</a>
+  {% if can('admins.manage') %}<a href="{{ admin_base }}/admins" class="btn btn-outline btn-sm"><i data-lucide="users-round" class="w-4 h-4"></i> Administrators</a>{% endif %}
+  {% if can('audit.view') %}<a href="{{ admin_base }}/audit" class="btn btn-outline btn-sm"><i data-lucide="scroll-text" class="w-4 h-4"></i> Audit log</a>{% endif %}
+  <span class="ml-auto text-xs text-cream/60">{{ me.name }} · {{ me.role_label }}</span>
+  <form method="post" action="{{ admin_base }}/logout">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-outline btn-sm"><i data-lucide="log-out" class="w-4 h-4"></i> Sign out</button>
+  </form>
+</nav>

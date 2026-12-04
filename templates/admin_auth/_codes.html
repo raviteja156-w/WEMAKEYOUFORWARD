@@ -1,0 +1,15 @@
+{# One-time recovery code display (filled by admin-auth.js). #}
+<div id="jf-codes" class="mt-6 border border-amber/40 bg-amber/10 rounded-2xl p-5" hidden>
+  <h3 class="font-display font-semibold text-navy mb-1">Save your recovery codes</h3>
+  <p class="text-xs text-ink/60 mb-4">Each code works once. Use one if you lose your passkey device or your authenticator app.
+    Store them offline (password manager or printed in a safe place). They will <strong>not</strong> be shown again.</p>
+  <ol data-codes class="grid grid-cols-2 gap-2 mb-4"></ol>
+  <div class="flex flex-wrap gap-2">
+    <button type="button" data-copy-codes class="btn btn-outline btn-sm"><i data-lucide="copy" class="w-4 h-4"></i> Copy</button>
+    <button type="button" data-download-codes class="btn btn-outline btn-sm"><i data-lucide="download" class="w-4 h-4"></i> Download .txt</button>
+  </div>
+  {% if with_continue %}
+  <label class="flex items-center gap-2 text-xs text-ink/70 mt-4"><input type="checkbox" id="jf-codes-ack"> I have saved my recovery codes somewhere safe.</label>
+  <button type="button" id="jf-codes-continue" class="btn btn-primary w-full mt-3 py-3" disabled>Continue to the Admin Dashboard</button>
+  {% endif %}
+</div>

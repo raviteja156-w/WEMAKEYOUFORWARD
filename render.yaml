@@ -25,10 +25,9 @@ services:
       # STRIPE_CURRENCY          aud (default) / usd / inr ...
       # SEEKER_PREMIUM_PRICE     19 (default)
       # PUBLIC_BASE_URL          https://<your-domain>   (used for Stripe success/cancel links)
-      # --- Admin (secret URL + mandatory 2FA). Create values with: flask --app app admin-setup ---
-      # ADMIN_URL_PATH           long random path, e.g. ops-<32 random letters/digits>  (flask --app app admin-url prints it)
-      # ADMIN_EMAIL / ADMIN_PASSWORD_HASH / ADMIN_TOTP_SECRET    or ADMIN_ACCOUNTS (JSON list) for several admins
-      # ADMIN_ALLOWED_IPS        optional comma-separated allow-list for the admin URL
+      # --- Admin (secret URL + passkey + mandatory TOTP). See docs/ADMIN_AUTH.md ---
+      # ADMIN_URL_PATH, ADMIN_SETUP_TOKEN, ADMIN_WEBAUTHN_RP_ID, ADMIN_WEBAUTHN_ORIGINS,
+      # ADMIN_ENCRYPTION_KEYS, ADMIN_ENV=production (admin data: Supabase table from migration_006), optional ADMIN_ALLOWED_IPS
       # JOB_POST_PRICE           29 (AUD per job, default)
       # --- Optional ---------------------------------------------------------
       # Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your hosting provider dashboard.

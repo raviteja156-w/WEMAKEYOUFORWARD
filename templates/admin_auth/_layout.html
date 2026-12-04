@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{% block page_title %}Admin{% endblock %} — JOBFLEX{% endblock %}
+{% block head %}<meta name="robots" content="noindex, nofollow">
+<meta name="admin-base" content="{{ admin_base }}">{% endblock %}
+{% block content %}
+<div class="{% block width %}max-w-md{% endblock %} mx-auto px-5 py-10 md:py-14">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <div class="mb-5 space-y-2" role="alert">
+        {% for category, message in messages %}
+          <div class="p-3 text-xs rounded-xl flex items-center gap-2 {% if category == 'error' %}bg-rose-50 text-rose-700 border border-rose-200{% else %}bg-mint-soft text-emerald-800 border border-emerald-200{% endif %}">
+            <i data-lucide="alert-circle" class="w-4 h-4 flex-shrink-0"></i><span>{{ message }}</span>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+  {% block admin_body %}{% endblock %}
+</div>
+{% endblock %}
+{% block demo_controls %}{% endblock %}
+{% block flash_toasts %}{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/admin-auth.js') }}"></script>{% endblock %}

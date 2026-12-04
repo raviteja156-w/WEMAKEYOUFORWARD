@@ -1,0 +1,39 @@
+{% extends "admin_auth/_layout.html" %}
+{% block page_title %}Initial setup{% endblock %}
+{% block admin_body %}
+<div class="card p-8 md:p-10 shadow-xl">
+  <div class="text-center mb-6">
+    <span class="icon-badge icon-badge-indigo w-12 h-12 mx-auto mb-3"><i data-lucide="key-round" class="w-6 h-6"></i></span>
+    <h1 class="font-display text-2xl font-bold text-navy">Create the first Super Admin</h1>
+    <p class="text-xs text-ink/60 mt-2">This one-time page closes permanently as soon as setup finishes.</p>
+  </div>
+  <ol class="text-xs text-ink/70 space-y-1 mb-6 list-decimal list-inside">
+    <li>Your details and the server setup token</li>
+    <li>Create a passkey on this device (fingerprint, Face ID or device PIN)</li>
+    <li>Scan a QR code with Google / Microsoft Authenticator</li>
+    <li>Enter the 6-digit code and save your recovery codes</li>
+  </ol>
+  <form method="POST" class="space-y-4" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div>
+      <label for="setup-token" class="block text-xs font-semibold uppercase tracking-wider text-ink/70 mb-1.5">Setup token</label>
+      <input id="setup-token" type="password" name="setup_token" required minlength="32" autocomplete="off"
+             class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+      <p class="text-[11px] text-ink/50 mt-1">The ADMIN_SETUP_TOKEN value you set in the server configuration.</p>
+    </div>
+    <div>
+      <label for="setup-name" class="block text-xs font-semibold uppercase tracking-wider text-ink/70 mb-1.5">Full name</label>
+      <input id="setup-name" type="text" name="name" required maxlength="80" autocomplete="name"
+             class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+    </div>
+    <div>
+      <label for="setup-email" class="block text-xs font-semibold uppercase tracking-wider text-ink/70 mb-1.5">Email</label>
+      <input id="setup-email" type="email" name="email" required maxlength="254" autocomplete="email"
+             class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+    </div>
+    <button type="submit" class="btn btn-primary w-full mt-2 py-3 flex items-center justify-center gap-2">
+      <i data-lucide="arrow-right" class="w-4 h-4"></i> Continue
+    </button>
+  </form>
+</div>
+{% endblock %}

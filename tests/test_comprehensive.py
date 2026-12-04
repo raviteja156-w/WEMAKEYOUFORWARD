@@ -240,10 +240,15 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
             sess['demo_role'] = 'admin'
             sess['_csrf'] = 'tok'
         c_admin.environ_base['HTTP_X_CSRF_TOKEN'] = 'tok'
-        # A real admin session needs password + 2FA (covered in test_bulk_payments_admin); simulate a signed-in admin.
+        # A real admin session needs passkey + TOTP (covered in test_admin_auth_system); simulate a signed-in
+        # Super Admin who has just re-confirmed with their passkey.
         from unittest import mock as _mock
         self.addCleanup(_mock.patch.stopall)
-        _mock.patch('admin_auth.is_admin', return_value=True).start()
+        _mock.patch('admin_auth.current_admin', return_value={
+            "id": "0" * 32, "email": "super@test", "name": "Super", "role": "super_admin", "status": "active",
+            "permissions": []}).start()
+        _mock.patch('admin_auth.reauth_fresh', return_value=True).start()
+        _mock.patch('admin_auth.audit').start()
 
         res_adm = c_admin.get('/' + app.ADMIN_PATH)
         self.assertEqual(res_adm.status_code, 200)

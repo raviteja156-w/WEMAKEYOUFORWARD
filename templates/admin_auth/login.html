@@ -1,0 +1,43 @@
+{% extends "admin_auth/_layout.html" %}
+{% block page_title %}Staff sign in{% endblock %}
+{% block admin_body %}
+<div id="jf-admin-login" class="card p-8 md:p-10 shadow-xl">
+  <p id="jf-login-msg" class="mb-4" hidden role="alert"></p>
+  <section id="jf-step-passkey">
+    <div class="text-center mb-6">
+      <span class="icon-badge icon-badge-rose w-12 h-12 mx-auto mb-3"><i data-lucide="shield-check" class="w-6 h-6"></i></span>
+      <h1 class="font-display text-2xl font-bold text-navy">Staff sign in</h1>
+      <p class="text-xs text-ink/60 mt-1">Authorised staff only. Every attempt is logged.</p>
+    </div>
+    <p class="text-xs text-ink/60 mb-4 text-center">Step 1 of 2 · Use your passkey — fingerprint, Face ID or device PIN.</p>
+    <button type="button" id="jf-passkey-btn" class="btn btn-primary w-full py-3 flex items-center justify-center gap-2">
+      <i data-lucide="fingerprint" class="w-4 h-4"></i> Sign in with passkey
+    </button>
+    <p class="text-center mt-5"><a href="recover" class="text-xs text-indigo underline">Lost your passkey device?</a></p>
+  </section>
+  <section id="jf-step-totp" hidden>
+    <div class="text-center mb-6">
+      <span class="icon-badge icon-badge-indigo w-12 h-12 mx-auto mb-3"><i data-lucide="smartphone" class="w-6 h-6"></i></span>
+      <h1 class="font-display text-2xl font-bold text-navy">Two-factor check</h1>
+      <p class="text-xs text-ink/60 mt-1">Step 2 of 2 · <span id="jf-totp-name"></span></p>
+    </div>
+    <form id="jf-totp-form" class="space-y-4" autocomplete="off">
+      <div id="jf-totp-wrap">
+        <label for="jf-totp-code" class="block text-xs font-semibold uppercase tracking-wider text-ink/70 mb-1.5">Code from your authenticator app</label>
+        <input id="jf-totp-code" type="text" required inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code"
+               placeholder="123 456" class="w-full text-center tracking-[0.4em] text-lg font-semibold border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+      </div>
+      <div id="jf-recovery-wrap" hidden>
+        <label for="jf-recovery-code" class="block text-xs font-semibold uppercase tracking-wider text-ink/70 mb-1.5">Recovery code</label>
+        <input id="jf-recovery-code" type="text" maxlength="20" autocomplete="off" placeholder="xxxx-xxxx-xxxx"
+               class="w-full text-center font-mono text-lg border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+        <p class="text-[11px] text-ink/50 mt-1">You will set up a new authenticator app straight after.</p>
+      </div>
+      <button type="submit" class="btn btn-primary w-full py-3 flex items-center justify-center gap-2">
+        <i data-lucide="shield-check" class="w-4 h-4"></i> Verify and sign in
+      </button>
+      <p class="text-center"><button type="button" id="jf-use-recovery" class="text-xs text-indigo underline">Lost your authenticator app? Use a recovery code</button></p>
+    </form>
+  </section>
+</div>
+{% endblock %}

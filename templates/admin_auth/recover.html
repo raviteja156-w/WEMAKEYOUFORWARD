@@ -1,0 +1,24 @@
+{% extends "admin_auth/_layout.html" %}
+{% block page_title %}Recover access{% endblock %}
+{% block admin_body %}
+<div class="card p-8 md:p-10 shadow-xl">
+  <div class="text-center mb-6">
+    <span class="icon-badge icon-badge-amber w-12 h-12 mx-auto mb-3"><i data-lucide="life-buoy" class="w-6 h-6"></i></span>
+    <h1 class="font-display text-2xl font-bold text-navy">Lost your passkey device</h1>
+    <p class="text-xs text-ink/60 mt-1">Prove it's you with your authenticator app <strong>and</strong> one recovery code, then register a new passkey.</p>
+  </div>
+  <p id="jf-recover-msg" class="mb-4" hidden role="alert"></p>
+  <form id="jf-recover-form" class="space-y-4" autocomplete="off">
+    <input name="email" type="email" required maxlength="254" placeholder="Admin email" autocomplete="username"
+           class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+    <input name="totp" type="text" required inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="6-digit authenticator code" autocomplete="one-time-code"
+           class="w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+    <input name="recovery_code" type="text" required maxlength="20" placeholder="Recovery code xxxx-xxxx-xxxx"
+           class="w-full text-sm font-mono border border-grey-line rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo bg-white">
+    <button type="submit" class="btn btn-primary w-full py-3">Verify</button>
+  </form>
+  <p class="text-[11px] text-ink/50 mt-5">Lost both your passkey and your authenticator app? Ask the Super Admin to reset your sign-in.
+    The Super Admin uses the documented server-console emergency procedure.</p>
+  <p class="text-center mt-4"><a href="login" class="text-xs text-indigo underline">Back to sign in</a></p>
+</div>
+{% endblock %}

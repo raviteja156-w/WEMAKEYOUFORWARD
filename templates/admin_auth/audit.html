@@ -1,0 +1,38 @@
+{% extends "admin_auth/_layout.html" %}
+{% block page_title %}Audit log{% endblock %}
+{% block width %}max-w-7xl{% endblock %}
+{% block admin_body %}
+{% include "admin_auth/_nav.html" %}
+<section class="card p-6">
+  <div class="flex flex-wrap items-center gap-3 mb-4">
+    <h2 class="font-display font-semibold text-lg text-navy">Admin audit log</h2>
+    <span class="text-xs text-ink/50">last 3 months · newest first · {{ events|length }} shown</span>
+    <form method="get" class="ml-auto">
+      <select name="action" onchange="this.form.submit()" class="text-xs border border-grey-line rounded-lg px-2 py-1.5 bg-white">
+        <option value="">All actions</option>
+        {% for a in actions %}<option value="{{ a }}" {{ 'selected' if a == action }}>{{ a }}</option>{% endfor %}
+      </select>
+    </form>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-xs">
+      <thead><tr class="text-left text-ink/50 border-b border-grey-line">
+        <th class="py-2 pr-3">Time (UTC)</th><th class="pr-3">Administrator</th><th class="pr-3">Action</th><th class="pr-3">Result</th><th class="pr-3">IP</th><th>Details</th></tr></thead>
+      <tbody>
+      {% for e in events %}
+        <tr class="border-b border-grey-line/60 align-top">
+          <td class="py-2 pr-3 whitespace-nowrap text-ink/70">{{ fmt(e.ts) }}</td>
+          <td class="pr-3 text-navy">{{ e.admin_email or '—' }}</td>
+          <td class="pr-3 font-mono text-navy">{{ e.action }}</td>
+          <td class="pr-3"><span class="chip {{ 'chip-mint' if e.status == 'success' else 'chip-rose' }}">{{ e.status }}</span></td>
+          <td class="pr-3 text-ink/60">{{ e.ip }}</td>
+          <td class="text-ink/60 break-all">{% for k, v in (e.details or {}).items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="py-6 text-center text-ink/40">No events.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

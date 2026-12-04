@@ -339,6 +339,9 @@ class TotpTests(unittest.TestCase):
 
 
 class AdminLoginTests(unittest.TestCase):
+    """The secret admin URL still hides the admin area. Sign-in is now passkey + mandatory TOTP
+    (full end-to-end coverage in tests/test_admin_auth_system.py); the old password login no longer exists."""
+
     @classmethod
     def setUpClass(cls):
         import app as app_module
@@ -347,32 +350,11 @@ class AdminLoginTests(unittest.TestCase):
         cls.app.config["TESTING"] = True
 
     def setUp(self):
-        from werkzeug.security import generate_password_hash
         import auth_common
         auth_common.failed_logins.clear()
         admin_auth._used_codes.clear()
-        self.secret = admin_auth.new_totp_secret()
-        self.env = mock.patch.dict(os.environ, {
-            "ADMIN_ACCOUNTS": "", "ADMIN_EMAIL": "ops@example.com", "ADMIN_PASSWORD": "",
-            "ADMIN_PASSWORD_HASH": generate_password_hash("correct horse battery"), "ADMIN_TOTP_SECRET": self.secret})
-        self.env.start()
         self.c = self.app.test_client()
         self.base = "/" + self.mod.ADMIN_PATH
-
-    def tearDown(self):
-        self.env.stop()
-
-    def _csrf(self):
-        self.c.get(self.base + "/login")
-        with self.c.session_transaction() as s:
-            return s["_csrf"]
-
-    def _login(self, password="correct horse battery"):
-        return self.c.post(self.base + "/login", data={"email": "ops@example.com", "password": password,
-                                                       "csrf_token": self._csrf()})
-
-    def _code(self, code):
-        return self.c.post(self.base + "/verify", data={"code": code, "csrf_token": self._csrf()})
 
     def test_secret_url_is_long_and_old_urls_are_gone(self):
         self.assertGreaterEqual(len(self.mod.ADMIN_PATH), 20)
@@ -383,52 +365,24 @@ class AdminLoginTests(unittest.TestCase):
         self.assertNotIn(self.mod.ADMIN_PATH, r.get_data(as_text=True))
         self.assertNotIn(self.mod.ADMIN_PATH, self.c.get("/").get_data(as_text=True))
 
-    def test_full_login_needs_password_and_code(self):
+    def test_password_login_no_longer_exists(self):
+        self.c.get(self.base + "/login")
+        with self.c.session_transaction() as s:
+            token = s["_csrf"]
+        with mock.patch.dict(os.environ, {"ADMIN_EMAIL": "ops@example.com", "ADMIN_PASSWORD": "correct horse battery"}):
+            r = self.c.post(self.base + "/login", data={"email": "ops@example.com", "password": "correct horse battery",
+                                                        "csrf_token": token})
+        self.assertEqual(r.status_code, 405)
         self.assertEqual(self.c.get(self.base).status_code, 302)
-        self.assertEqual(self._login("wrong password").status_code, 401)
-        r = self._login()
+
+    def test_dashboard_requires_sign_in(self):
+        r = self.c.get(self.base)
         self.assertEqual(r.status_code, 302)
-        self.assertIn("/verify", r.headers["Location"])
-        with self.c.session_transaction() as s:
-            self.assertNotIn("is_admin", s)                  # password alone is not enough
-        self.assertEqual(self._code("000000").status_code, 401)
-        r = self._code(admin_auth.totp_at(self.secret, int(time.time() // 30)))
-        self.assertEqual(r.status_code, 302)
-        with self.c.session_transaction() as s:
-            self.assertTrue(s.get("is_admin"))
-            self.assertFalse(s.permanent)
-
-    def test_no_totp_secret_means_no_login(self):
-        with mock.patch.dict(os.environ, {"ADMIN_TOTP_SECRET": ""}):
-            r = self._login()
-        self.assertEqual(r.status_code, 401)
-
-    def test_unknown_admin_cannot_log_in(self):
-        r = self.c.post(self.base + "/login", data={"email": "intruder@example.com", "password": "correct horse battery",
-                                                    "csrf_token": self._csrf()})
-        self.assertEqual(r.status_code, 401)
-
-    def test_lockout_after_five_failures(self):
-        for _ in range(5):
-            self._login("nope")
-        self.assertEqual(self._login().status_code, 429)     # even the right password is blocked now
-
-    def test_session_expires_when_idle(self):
-        self._login()
-        self._code(admin_auth.totp_at(self.secret, int(time.time() // 30)))
-        with self.c.session_transaction() as s:
-            s["admin_seen_at"] = int(time.time()) - admin_auth.IDLE_TIMEOUT - 5
-        self.assertEqual(self.c.get(self.base).status_code, 302)
-        self.assertEqual(self.c.post("/api/admin/jobs/1/delete").status_code, 404)
+        self.assertTrue(r.headers["Location"].endswith("/login"))
 
     def test_admin_ip_allow_list(self):
         with mock.patch.dict(os.environ, {"ADMIN_ALLOWED_IPS": "10.9.9.9"}):
             self.assertEqual(self.c.get(self.base + "/login").status_code, 404)
-
-    def test_verify_without_password_step_goes_back_to_login(self):
-        r = self.c.post(self.base + "/verify", data={"code": "123456", "csrf_token": self._csrf()})
-        self.assertEqual(r.status_code, 302)
-        self.assertTrue(r.headers["Location"].endswith("/login"))
 
 
 if __name__ == "__main__":

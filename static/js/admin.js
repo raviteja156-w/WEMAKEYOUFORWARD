@@ -2,13 +2,24 @@
 (function () {
   const token = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
   const nativeFetch = window.fetch.bind(window);
-  window.fetch = function (url, opts) {
+  window.fetch = async function (url, opts) {
     opts = opts || {};
-    if (typeof url === 'string' && url.startsWith('/api/admin/')) {
+    const isAdminApi = typeof url === 'string' && url.startsWith('/api/admin/');
+    if (isAdminApi) {
       opts.headers = Object.assign({}, opts.headers || {}, { 'X-CSRF-Token': token });
       opts.credentials = 'same-origin';
     }
-    return nativeFetch(url, opts);
+    let resp = await nativeFetch(url, opts);
+    // Critical actions (deletions, settings) need a fresh passkey check: run it, then retry the request once.
+    if (isAdminApi && resp.status === 401 && window.JFAdmin) {
+      let data = {};
+      try { data = await resp.clone().json(); } catch (e) { data = {}; }
+      if (data.reauth_required) {
+        try { await window.JFAdmin.reauth(); } catch (e) { return resp; }
+        resp = await nativeFetch(url, opts);
+      }
+    }
+    return resp;
   };
 })();
 
