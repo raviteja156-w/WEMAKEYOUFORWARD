@@ -291,7 +291,11 @@ def matches():
 def _demo_upgrades_enabled():
     if current_app and current_app.config.get("TESTING"):
         return True
-    return (os.environ.get("JOBFLEX_DEMO_UPGRADE") or os.environ.get("NEXORA_DEMO_UPGRADE", "1")) != "0"
+    flag = os.environ.get("JOBFLEX_DEMO_UPGRADE") or os.environ.get("NEXORA_DEMO_UPGRADE")
+    if flag is not None:
+        return flag != "0"
+    import auth_common
+    return auth_common.demo_enabled()     # never a free Premium switch in production by default
 
 
 @bp.get("/upgrade")

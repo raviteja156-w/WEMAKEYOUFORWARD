@@ -16,23 +16,27 @@
   <div class="text-right mt-2"><a class="auth-link text-[13px]" href="{{ url_for(cfg.bp ~ '.forgot') }}">Forgot password?</a></div>
   <button type="submit" class="btn btn-accent btn-block mt-4"><span class="btn-label">Login</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
 
+  {% if demo_enabled %}
   <div class="mt-4 pt-4 border-t border-white/10 text-center">
     <p class="text-xs text-cream/65 mb-2 font-medium">⚡ Testing Phase: Skip login to test immediately</p>
     <a href="{{ url_for(cfg.bp ~ '.skip') }}" class="btn btn-secondary w-full justify-center gap-2 py-2.5 text-xs font-bold text-white bg-indigo/25 hover:bg-indigo/35 border border-indigo/40 rounded-xl transition-all">
       Skip to Dashboard ({{ 'Job Seeker' if cfg.ask_name else 'Employer' }}) <i data-lucide="arrow-right" class="w-3.5 h-3.5 text-mint"></i>
     </a>
   </div>
+  {% endif %}
 </form>
 
 <div class="nx-divider">or</div>
 {{ google_button(url_for(cfg.bp ~ '.google_start', next=next_url), google_enabled) }}
 
-{# TEMPORARY: skip login (opens the demo account). Remove this form before launch. #}
+{# Testing only: skip login (opens the demo account). Hidden whenever demo mode is off. #}
+{% if demo_enabled %}
 <form method="post" action="{{ url_for(cfg.bp ~ '.skip_login') }}" class="mt-3" data-skip-login>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <button type="submit" class="btn btn-outline on-dark btn-block" id="skip-login-btn">Skip for now <i data-lucide="skip-forward" class="w-4 h-4"></i></button>
   <p class="text-center text-[11px] text-cream/40 mt-1.5">Temporary — explore the {{ 'job seeker' if cfg.bp == 'seeker' else 'employer' }} dashboard with a demo account.</p>
 </form>
+{% endif %}
 
 <p class="auth-foot">Don't have an account? <a class="auth-link" href="{{ url_for(cfg.bp ~ '.register') }}">Create an account</a></p>
 <p class="auth-foot !mt-2 text-[12px]">{{ cfg.other_prompt }} <a class="auth-link" href="{{ url_for(cfg.other_bp ~ '.login') }}">{{ cfg.other_login_label }}</a></p>

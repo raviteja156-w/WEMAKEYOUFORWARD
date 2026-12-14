@@ -444,6 +444,7 @@ tailwind.config = {
 <!-- ==================== DEMO CONTROLS ==================== -->
 {% block demo_controls %}
 <div id="demo-controls" class="flex items-center gap-2.5 z-50">
+  {% if demo_enabled %}
   <div class="relative" id="demo-switcher">
     <button id="demo-switcher-btn" type="button" class="btn btn-sm text-white flex items-center gap-2 shadow-lg backdrop-blur-md" onclick="toggleDemoMenu()">
       <i data-lucide="sparkles" class="w-3.5 h-3.5 icon-spin-slow text-mint"></i>
@@ -457,6 +458,7 @@ tailwind.config = {
       <button type="button" onclick="setDemoRole('employer')"><span class="icon-badge icon-badge-mint w-7 h-7"><i data-lucide="briefcase" class="w-3.5 h-3.5"></i></span>Employer (Skip)</button>
     </div>
   </div>
+  {% endif %}
   {% if current_role == 'guest' %}
   <button id="tour-trigger-btn" type="button" class="btn btn-sm flex items-center gap-2" onclick="startWebsiteTour()">
     <i data-lucide="compass" class="w-3.5 h-3.5 icon-spin-slow"></i>

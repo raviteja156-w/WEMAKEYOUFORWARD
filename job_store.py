@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from flask import g, has_app_context
 
+import auth_common
 from db import get_db
 import encryption
 
@@ -87,9 +88,14 @@ _cache_lock = _threading.Lock()
 def _load_jobs():
     try:
         rows = get_db().table("jobs").select("*").order("created_at", desc=True).execute().data or []
+        if not auth_common.demo_enabled():           # sample jobs are never shown in production
+            rows = [r for r in rows if not r.get("is_demo")]
         counts = _application_counts()
         return [_shape(r, counts) for r in rows]
     except Exception as exc:
+        if not auth_common.demo_enabled():
+            log.error("Supabase jobs table query failed (%s); showing no jobs.", exc)
+            return []
         log.warning("Supabase jobs table query failed (%s); falling back to seed jobs.", exc)
         import data
         return data.build_seed_jobs()
@@ -282,10 +288,10 @@ def bulk_create_jobs(employer, company, jobs_list, default_status="Draft"):
 def delete_employer_account(employer_id):
     """Permanently delete an employer, their company, jobs, and applications."""
     try:
-        jobs_res = get_db().table("jobs").select("id").eq("employer_id", employer_id).execute()
-        for j in (jobs_res.data or []):
-            get_db().table("applications").delete().eq("job_id", j["id"]).execute()
-            get_db().table("saved_jobs").delete().eq("job_id", j["id"]).execute()
+        job_ids = [j["id"] for j in get_db().table("jobs").select("id").eq("employer_id", employer_id).execute().data or []]
+        if job_ids:  # one query per table instead of two per job
+            get_db().table("applications").delete().in_("job_id", job_ids).execute()
+            get_db().table("saved_jobs").delete().in_("job_id", job_ids).execute()
         get_db().table("jobs").delete().eq("employer_id", employer_id).execute()
         get_db().table("job_orders").delete().eq("employer_id", employer_id).execute()
         get_db().table("companies").delete().eq("employer_id", employer_id).execute()
@@ -398,21 +404,49 @@ def record_order(employer_id, job_id, package):
 def platform_stats():
     try:
         db = get_db()
-        seekers = len(db.table("seekers").select("id").execute().data or [])
-        employers = len(db.table("employers").select("id").execute().data or [])
+        # Let the database count rows instead of downloading every id.
+        seekers = db.table("seekers").select("id", count="exact", head=True).execute().count or 0
+        employers = db.table("employers").select("id", count="exact", head=True).execute().count or 0
         month_start = date.today().replace(day=1).isoformat()
         orders = db.table("job_orders").select("amount,created_at").gte("created_at", month_start).execute().data or []
         return {"total_users": seekers + employers, "employers": employers,
                 "revenue_month": int(sum(float(o.get("amount") or 0) for o in orders))}
     except Exception as exc:
         log.warning("platform_stats query failed (%s); using default values.", exc)
+        if not auth_common.demo_enabled():
+            return {"total_users": 0, "employers": 0, "revenue_month": 0}
         return {"total_users": 4, "employers": 2, "revenue_month": 0}
+
+
+def revenue_by_month(months=6):
+    """Job-posting revenue per calendar month, oldest first, ending with the current month: [(label, amount)].
+    Same source as platform_stats()["revenue_month"], so the chart and the revenue card always agree."""
+    today = date.today()
+    keys = []
+    for back in range(months - 1, -1, -1):
+        total = today.year * 12 + today.month - 1 - back
+        keys.append((total // 12, total % 12 + 1))
+    sums = {k: 0.0 for k in keys}
+    try:
+        start = date(*keys[0], 1).isoformat()
+        rows = get_db().table("job_orders").select("amount,created_at").gte("created_at", start).execute().data or []
+        for o in rows:
+            stamp = str(o.get("created_at") or "")
+            key = (int(stamp[:4]), int(stamp[5:7])) if len(stamp) >= 7 and stamp[:4].isdigit() else None
+            if key in sums:
+                sums[key] += float(o.get("amount") or 0)
+    except Exception as exc:
+        log.warning("revenue_by_month query failed (%s); showing zero revenue.", exc)
+    return [(date(y, m, 1).strftime("%b"), int(sums[(y, m)])) for y, m in keys]
 
 
 def reports():
     try:
         return get_db().table("admin_reports").select("*").order("id").execute().data or []
     except Exception as exc:
+        if not auth_common.demo_enabled():
+            log.error("admin_reports query failed (%s); showing no reports.", exc)
+            return []
         log.warning("admin_reports query failed (%s); using seed reports.", exc)
         import data
         return data.DEMO_REPORTS
