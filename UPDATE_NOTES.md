@@ -8,7 +8,7 @@
    - `DATA_ENCRYPTION_KEY`  - encrypts personal data. `render.yaml` generates one for you.
      **Copy it somewhere safe. If it is lost, encrypted data cannot be recovered.**
    - `ADMIN_EMAIL`, `ADMIN_PASSWORD` - the admin console now needs a real login at `/admin/login`.
-     (Testing only: `JOBFLEX_DEMO_MODE=1` re-enables the passwordless demo admin switch.)
+     (`JOBFLEX_DEMO_MODE` never gives admin access; see Update 3.)
 5. **Encrypt the data that already exists** (new data is encrypted automatically):
    `python tools/encrypt_existing_data.py --dry-run`  then  `python tools/encrypt_existing_data.py`
 6. Tests: `python -m pytest tests/test_worldwide_security.py`
@@ -55,3 +55,33 @@ Pickers: Country -> State/Province -> District/County -> City/Area (level names 
 - Content-Security-Policy was blocking all inline scripts/styles (site stuck on the splash screen). Fixed.
 - Geo data was in `data/data/geo` but read from `data/geo` (dropdowns empty). Moved.
 - Account deletion crashed (`url_for("home")`). Fixed. Employer "Delete employer account" added to Company Profile.
+
+---
+
+# Update 3 - Backend clean-up and launch readiness (Dec 2026)
+
+## Action needed on Render
+`render.yaml` sets `SESSION_COOKIE_SECURE=1`, so the app treats Render as production. After this update the testing
+shortcuts and sample jobs **switch off there**. To keep them on a demo server, set `JOBFLEX_DEMO_MODE=1`.
+Leave it empty (or `0`) on the live site. No database migration and no new packages are needed.
+
+## Launch readiness (behaviour changes)
+- **One demo switch, `JOBFLEX_DEMO_MODE`:** `1` = on, `0` = off, empty = on locally and off in production.
+  It controls skip login, the role switcher, demo accounts, sample jobs and the default for the free Premium switch
+  (`JOBFLEX_DEMO_UPGRADE` still overrides that last one). When off, the shortcut URLs answer 404 and their buttons are hidden.
+- **No fake data in production:** if the database is unavailable, pages show empty lists / zeros instead of sample data.
+- **Real revenue chart:** the admin chart used fixed mock numbers. It now shows job-posting revenue for the last 6 months,
+  only to admins with `payments.view`. Seeker Premium payments are not included (same as the revenue card).
+- **`/healthz`:** a light health check that does not touch the database. `render.yaml` now uses it instead of `/`.
+
+## Clean-up (no intended behaviour change)
+- `seeker_store.py` rewritten for readability, with repeated code moved into small helpers.
+- Candidate search reads only the name from `seekers`, not password hashes or contact details.
+- Dashboard totals are counted by the database instead of downloading every id.
+- Deleting an employer runs one query per table instead of two per job. `/companies` reads the job list once.
+- Unused imports removed.
+
+## Tests
+- New: `tests/test_launch_readiness.py` (13 tests, all pass).
+- Full suite without Supabase keys: 136 passed, 48 failed, 3 skipped. The original code gives 123 passed and the
+  **same 48 failures**. Run the suite with Supabase keys before merging; this update has not been tested on the live database.

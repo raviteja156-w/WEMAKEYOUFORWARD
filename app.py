@@ -5,6 +5,7 @@ import click
 import os
 import secrets
 import time
+from collections import Counter
 from datetime import date, timedelta
 
 from dotenv import load_dotenv
@@ -56,8 +57,8 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 db.init_app(app)
 security.install_security(app)
 
-# First run: copy the sample job board into Supabase so job search has test data.
-if app.config.get("SUPABASE_CONFIGURED"):
+# First run: copy the sample job board into Supabase so job search has test data (never in production).
+if app.config.get("SUPABASE_CONFIGURED") and auth_common.demo_enabled():
     with app.app_context():
         try:
             added = job_store.seed_demo_jobs(data.build_seed_jobs, data.DEMO_REPORTS)
@@ -121,6 +122,7 @@ def inject_globals():
         "currency_label": payments.currency_label(),
         "job_price": data.JOB_POST_PRICE,
         "max_bulk_jobs": data.MAX_BULK_JOBS,
+        "demo_enabled": auth_common.demo_enabled(),
     }
 
 
@@ -159,6 +161,17 @@ def security_headers(resp):
         resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         resp.headers["Referrer-Policy"] = "no-referrer"   # never leak the secret URL to other sites
     return resp
+
+
+# Testing shortcuts. They answer 404 whenever demo mode is off (always in production unless JOBFLEX_DEMO_MODE=1).
+DEMO_ENDPOINTS = {"seeker.skip", "seeker.skip_login", "employer.skip", "employer.skip_login",
+                  "skip_seeker", "skip_employer", "api_demo_role"}
+
+
+@app.before_request
+def block_demo_shortcuts():
+    if request.endpoint in DEMO_ENDPOINTS and not auth_common.demo_enabled():
+        abort(404)
 
 
 @app.before_request
@@ -206,6 +219,15 @@ def skip_seeker():
 @app.route("/employer/skip")
 def skip_employer():
     return redirect(url_for("employer.skip"))
+
+
+# ---------------------------------------------------------------- health --
+@app.get("/healthz")
+def healthz():
+    """Liveness probe for the host's health check: answers instantly, touches no database or session."""
+    resp = jsonify({"ok": True})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 # ---------------------------------------------------------------- pages --
@@ -256,10 +278,8 @@ TOP_COMPANIES = [
 
 @app.route("/companies")
 def companies():
-    items = []
-    for c in TOP_COMPANIES:
-        count = sum(1 for j in data.live_jobs() if j["company"] == c["name"])
-        items.append({**c, "open_roles": count})
+    open_roles = Counter(j["company"] for j in data.live_jobs())   # one pass over the job board
+    items = [{**c, "open_roles": open_roles[c["name"]]} for c in TOP_COMPANIES]
     return render_template("companies.html", companies=items)
 
 
@@ -425,6 +445,7 @@ def admin():
     return render_template("admin.html", stats=stats, live_jobs=live_jobs,
                             pending_jobs=pending_jobs, rejected_jobs=rejected_jobs,
                             all_jobs=every_job, reports=job_store.reports(), revenue=stats["revenue_month"],
+                            revenue_trend=job_store.revenue_by_month() if can("payments.view") else [],
                             seekers=seekers, employers=employers,
                             applications=job_store.admin_applications(60) if can("applications.manage") else [],
                             location_scope=settings_store.location_scope(), location_scopes=settings_store.SCOPES,

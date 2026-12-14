@@ -48,6 +48,17 @@ def wants_json():
     return request.path.startswith("/api/")
 
 
+# ------------------------------------------------------------- demo mode --
+def demo_enabled():
+    """Testing shortcuts: skip login, role switcher, demo accounts, sample data and the free Premium switch.
+    JOBFLEX_DEMO_MODE=1 / 0 forces them on / off; otherwise they are on locally and off in production."""
+    flag = os.environ.get("JOBFLEX_DEMO_MODE", "").strip()
+    if flag in ("0", "1"):
+        return flag == "1"
+    import admin_store
+    return not admin_store.is_production()
+
+
 # --------------------------------------------------------- login throttling --
 MAX_FAILED_LOGINS = 5
 LOCKOUT_SECONDS = 15 * 60

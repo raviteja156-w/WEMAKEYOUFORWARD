@@ -31,6 +31,7 @@
 
 <div class="px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-6 max-w-[1500px]">
 
+  {% if demo_enabled %}
   <!-- Testing Mode Switcher -->
   <div class="rounded-2xl border border-indigo/30 bg-indigo/10 backdrop-blur-md px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-cream shadow-sm">
     <div class="flex items-center gap-2.5">
@@ -46,6 +47,7 @@
       </a>
     </div>
   </div>
+  {% endif %}
 
   <!-- ================= HERO ================= -->
   <section class="nx-glass relative overflow-hidden nx-reveal lg:min-h-[420px]" style="background:#0A1236">
