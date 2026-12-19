@@ -1,0 +1,105 @@
+# Every push and pull request: tests + security checks (offline test database, no keys needed).
+# Deployment to Azure runs only from main, only after all checks pass, and only when the repository variable
+# AZURE_DEPLOY_ENABLED is "true". Until Step 2 creates the Azure resources it stays off.
+#
+# GitHub signs in to Azure with a short-lived OIDC token: there is NO Azure password or publish profile here.
+# Repository variables (Settings -> Secrets and variables -> Actions -> Variables). These are names and ids, not secrets:
+#   AZURE_DEPLOY_ENABLED   true
+#   AZURE_WEBAPP_NAME      name of the App Service
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#   SITE_URL               https://<app>.azurewebsites.net or the real domain, used for the check after deployment
+# Application secrets (Supabase, Stripe ...) live in Azure Key Vault, never in GitHub.
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+
+      - name: No secret files in the repository
+        run: |
+          files=$(git ls-files | grep -E '(^|/)\.env($|\.)|^instance/|\.(pem|key|pfx|p12)$' | grep -v '^\.env\.example$' || true)
+          if [ -n "$files" ]; then echo "::error::These files must not be in Git: $files"; exit 1; fi
+          if git grep -nE 'sb_secret_[A-Za-z0-9_]{10}|[sr]k_live_[A-Za-z0-9]{10}|whsec_[A-Za-z0-9]{20}|gsk_[A-Za-z0-9]{20}|eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.' -- . ':!tests' | cut -d: -f1,2 | grep .; then
+            echo "::error::Something that looks like a real key was found in the files above"; exit 1
+          fi
+
+      - name: Code errors (ruff)
+        run: ruff check --select E9,F63,F7,F82 .
+      - name: Security patterns in the code (bandit)
+        run: bandit -q -r . -x ./tests,./tools -ll -ii
+      - name: Known vulnerabilities in the libraries (pip-audit)
+        run: pip-audit -r requirements.txt
+      - name: Tests
+        run: python -m pytest -q tests
+
+      - name: Package exactly what was tested
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: git archive --format=zip -o "$RUNNER_TEMP/app.zip" HEAD ':!tests' ':!tools' ':!.github' ':!requirements-dev.txt'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: app
+          path: ${{ runner.temp }}/app.zip
+          retention-days: 7
+
+  deploy:
+    needs: test
+    if: vars.AZURE_DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production        # add "required reviewers" to it in GitHub if a person must approve each release
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      id-token: write              # only this job may ask for the Azure sign-in token
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app
+          path: package
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          package: package/app.zip
+      - name: The site answers and reaches its database
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          for path in /healthz /readyz; do
+            curl --fail --silent --show-error --retry 20 --retry-delay 10 --retry-all-errors --max-time 20 \
+              "${SITE_URL%/}${path}" -o /dev/null
+            echo "$path ok"
+          done

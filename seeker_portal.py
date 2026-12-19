@@ -9,11 +9,12 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 
+import auth_common
+import cv_files
 import data
 import geo
 import groq_service
 import matching
-import pypdf
 import seeker_store as store
 import validators as v
 from seeker_auth import bp, current_seeker, seeker_required
@@ -57,9 +58,9 @@ def _applications_view(seeker_id):
         if job:
             out.append({**a, "job": job, "applied_label": store.format_date(a.get("applied_at"))})
 
-    # If no applications found or during client testing, ensure rich test data is displayed
-    if not out:
-        all_j = data.all_jobs()
+    # Demo mode only: an empty list is filled with sample rows. Real users never see invented applications.
+    if not out and auth_common.demo_enabled():
+        all_j = data.live_jobs()
         if all_j:
             test_meta = [
                 (0, "Interview", "14 Nov 2026"),
@@ -255,6 +256,14 @@ def applications():
 
 
 # ------------------------------------------------------ Resume Builder --
+def _saved_cv(seeker_id):
+    try:
+        cv = cv_files.get(seeker_id)
+    except cv_files.CVUnavailable:
+        return None
+    return cv and {"file_name": cv["file_name"], "uploaded_label": store.format_date(cv["uploaded_at"])}
+
+
 @bp.route("/resume", methods=["GET", "POST"])
 @seeker_required
 def resume():
@@ -274,7 +283,7 @@ def resume():
         return redirect(url_for("seeker.resume"))
     current = existing or {"template": "modern", "summary": "", "updated_at": ""}
     return render_template(
-        "seeker/resume.html", row=row, profile=profile, resume=existing, current=current,
+        "seeker/resume.html", row=row, profile=profile, resume=existing, current=current, cv=_saved_cv(row["id"]),
         templates=store.RESUME_TEMPLATES, status=store.resume_status(row, profile, existing),
         requirements=store.resume_requirements(row, profile, existing),
         updated_label=store.format_date(existing["updated_at"]) if existing else "")
@@ -294,7 +303,6 @@ def _demo_upgrades_enabled():
     flag = os.environ.get("JOBFLEX_DEMO_UPGRADE") or os.environ.get("NEXORA_DEMO_UPGRADE")
     if flag is not None:
         return flag != "0"
-    import auth_common
     return auth_common.demo_enabled()     # never a free Premium switch in production by default
 
 
@@ -348,15 +356,8 @@ def saved():
 
 
 # --------------------------------------------------- Interview Practice --
-_interview_plan_cache = {}
-
-
-def get_cached_plan(seeker_id):
-    return _interview_plan_cache.get(seeker_id)
-
-
-def set_cached_plan(seeker_id, plan):
-    _interview_plan_cache[seeker_id] = plan
+get_cached_plan = store.get_interview_plan
+set_cached_plan = store.save_interview_plan
 
 
 @bp.get("/interview-practice")
@@ -417,25 +418,18 @@ def api_resume_analyze():
 
     file = request.files.get("resume_file")
     if file and file.filename:
-        filename = file.filename.lower()
-        if filename.endswith(".pdf"):
-            header = file.stream.read(4)
-            file.stream.seek(0)
-            if not header.startswith(b"%PDF"):
-                return jsonify({"ok": False, "error": "Invalid PDF file signature. Expected valid PDF header."}), 400
-            try:
-                reader = pypdf.PdfReader(file.stream)
-                extracted = "".join(page.extract_text() or "" for page in reader.pages)
-                if extracted.strip():
-                    resume_text = extracted.strip()
-            except Exception as e:
-                if not resume_text:
-                    return jsonify({"ok": False, "error": f"Failed to parse PDF: {str(e)}"}), 400
-        elif filename.endswith((".txt", ".md")):
-            try:
-                resume_text = file.read().decode("utf-8", errors="ignore").strip()
-            except Exception as e:
-                return jsonify({"ok": False, "error": f"Failed to read file: {str(e)}"}), 400
+        try:
+            _kind, extracted = cv_files.extract_text(file.stream.read(cv_files.MAX_BYTES + 1), file.filename)
+        except cv_files.CVUnreadable as exc:
+            if not resume_text:                     # otherwise carry on with the pasted text
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            extracted = ""
+        except cv_files.CVError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        if not extracted and not resume_text:
+            return jsonify({"ok": False, "error": "No text was found in this file (scanned image?). "
+                                                  "Paste your resume text instead."}), 400
+        resume_text = extracted or resume_text
 
     if not resume_text:
         return jsonify({"ok": False, "error": "Please upload a resume file or paste resume text."}), 400
@@ -446,6 +440,46 @@ def api_resume_analyze():
 
     report = groq_service.analyze_resume_ats(resume_text, target_role)
     return jsonify({"ok": True, "report": report, "resume_text": resume_text})
+
+
+# ------------------------------------------------------------- CV file --
+@api_bp.post("/api/seeker/cv")
+@seeker_required
+def api_cv_upload():
+    """Keep a copy of the seeker's CV. Employers see it only for jobs this seeker applied to."""
+    file = request.files.get("cv_file")
+    if not file or not file.filename:
+        return jsonify({"ok": False, "error": "Choose a file first."}), 400
+    try:
+        cv = cv_files.save(current_seeker()["id"], file.filename, file.stream.read(cv_files.MAX_BYTES + 1))
+    except cv_files.CVUnavailable as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 503
+    except cv_files.CVError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, "file_name": cv["file_name"]})
+
+
+@api_bp.post("/api/seeker/cv/delete")
+@seeker_required
+def api_cv_delete():
+    try:
+        cv_files.delete(current_seeker()["id"])
+    except cv_files.CVUnavailable as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 503
+    return jsonify({"ok": True})
+
+
+@bp.get("/cv")
+@seeker_required
+def cv_download():
+    try:
+        target = cv_files.link(current_seeker()["id"])
+    except cv_files.CVUnavailable as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("seeker.resume"))
+    if not target:
+        return render_template("404.html"), 404
+    return redirect(target)
 
 
 @api_bp.post("/api/seeker/resume/optimize-ats")
@@ -502,7 +536,10 @@ def api_interview_generate():
     job_role = (data_payload.get("job_role") or "").strip()
     job_description = (data_payload.get("job_description") or "").strip()
     company_requirements = (data_payload.get("company_requirements") or "").strip()
-    target_days = int(data_payload.get("target_days") or 7)
+    try:
+        target_days = int(data_payload.get("target_days") or 7)
+    except (TypeError, ValueError):
+        target_days = 7
 
     if not job_role:
         return jsonify({"ok": False, "error": "Job role is required."}), 400

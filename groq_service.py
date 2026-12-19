@@ -53,12 +53,11 @@ def call_groq(prompt, system_prompt=None, temperature=0.3, max_tokens=2500, json
                     content = data["choices"][0]["message"]["content"]
                     return content, None
                 else:
-                    err_msg = res.text
-                    if current_app:
-                        current_app.logger.warning(f"Groq API {model} returned {res.status_code}: {err_msg}")
+                    if current_app:      # status only: the reply body can repeat parts of the CV that was sent
+                        current_app.logger.warning(f"Groq API {model} returned {res.status_code}")
         except Exception as e:
             if current_app:
-                current_app.logger.warning(f"Groq API {model} failed: {e}")
+                current_app.logger.warning(f"Groq API {model} failed: {type(e).__name__}")
             continue
 
     return None, "All Groq model attempts failed or timed out."
@@ -397,36 +396,7 @@ Return JSON:
 }}
 """
 
-    content, err = call_groq(user_prompt, system_prompt=system_prompt, json_mode=True, max_tokens=4000)
-    if content:
-        try:
-            clean = re.sub(r"^```json\s*", "", content.strip())
-            clean = re.sub(r"\s*```$", "", clean)
-            plan = json.loads(clean)
-            if plan.get("days") and len(plan["days"]) > 0:
-                current_days = plan["days"]
-                while len(current_days) < target_days:
-                    idx = len(current_days)
-                    t_title, t_focus, t_cnt, t_note, t_mock, t_quiz = curated_topics[idx % len(curated_topics)]
-                    current_days.append({
-                        "day": idx + 1,
-                        "title": f"Day {idx + 1} · {t_title}",
-                        "focus_area": t_focus,
-                        "questions_count": t_cnt,
-                        "key_concepts": [t_title, "First Principles", "Interview Tactics"],
-                        "handwritten_note": t_note,
-                        "mock_questions": t_mock,
-                        "diagnostic_quiz": t_quiz
-                    })
-                plan["days"] = current_days[:target_days]
-                plan["total_days"] = target_days
-                for i, d in enumerate(plan["days"]):
-                    d["day"] = i + 1
-                return plan
-        except Exception:
-            pass
-
-    # Built-in structured day-by-day plan generator fallback
+    # Built-in days: used when the AI is unavailable, or to complete a plan it returned too short
     curated_topics = [
         ("Core Engineering & Fundamentals", "Coding & Algorithms", 8,
          "Merge Sort splits a list in half repeatedly, then merges the sorted halves. It guarantees O(n log n) runtime because halving takes log(n) levels, and merging each level inspects n elements.",
@@ -463,6 +433,35 @@ Return JSON:
          [{"q": "Do you have any questions for us?", "a": "Ask about their deployment frequency, current technical debt priorities, and how engineering teams measure feature success."}],
          [{"question": "Which question best demonstrates senior-level interest in engineering culture?", "options": ["How does the team handle post-mortems and technical debt?", "What is the exact vacation allowance?", "Can I work with zero supervision?", "Do you track lines of code?"], "correct_index": 0, "explanation": "Inquiring about engineering health and continuous improvement shows seasoned professionalism."}])
     ]
+
+    content, err = call_groq(user_prompt, system_prompt=system_prompt, json_mode=True, max_tokens=4000)
+    if content:
+        try:
+            clean = re.sub(r"^```json\s*", "", content.strip())
+            clean = re.sub(r"\s*```$", "", clean)
+            plan = json.loads(clean)
+            if plan.get("days") and len(plan["days"]) > 0:
+                current_days = plan["days"]
+                while len(current_days) < target_days:
+                    idx = len(current_days)
+                    t_title, t_focus, t_cnt, t_note, t_mock, t_quiz = curated_topics[idx % len(curated_topics)]
+                    current_days.append({
+                        "day": idx + 1,
+                        "title": f"Day {idx + 1} · {t_title}",
+                        "focus_area": t_focus,
+                        "questions_count": t_cnt,
+                        "key_concepts": [t_title, "First Principles", "Interview Tactics"],
+                        "handwritten_note": t_note,
+                        "mock_questions": t_mock,
+                        "diagnostic_quiz": t_quiz
+                    })
+                plan["days"] = current_days[:target_days]
+                plan["total_days"] = target_days
+                for i, d in enumerate(plan["days"]):
+                    d["day"] = i + 1
+                return plan
+        except Exception:
+            pass
 
     days = []
     for day_num in range(1, target_days + 1):

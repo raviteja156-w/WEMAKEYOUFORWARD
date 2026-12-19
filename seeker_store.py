@@ -3,6 +3,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
+import cv_files
 import encryption as enc
 from db import get_db
 
@@ -115,6 +116,7 @@ def seeker_display(row):
 
 def delete_seeker_account(seeker_id):
     try:
+        cv_files.delete(seeker_id)          # first: if the file cannot be removed, nothing else is
         db = get_db()
         for table in ("saved_jobs", "applications", "seeker_resumes", "seeker_profiles"):
             db.table(table).delete().eq("seeker_id", seeker_id).execute()
@@ -193,13 +195,42 @@ def save_resume(seeker_id, template, summary):
 
 
 def reset_resume(seeker_id):
+    """Clear the resume text and delete the saved CV file."""
     try:
+        cv_files.delete(seeker_id)
         get_db().table("seeker_resumes").update({"summary": "", "template": "modern", "updated_at": _now()}) \
             .eq("seeker_id", seeker_id).execute()
         return True
     except Exception as exc:
         log.error("Failed to reset resume for seeker %s: %s", seeker_id, exc)
         return False
+
+
+# ------------------------------------------------------ interview plan --
+# Stored in the database so it is the same on every server. Until migration_007 has been run it is kept in this
+# process's memory, as before.
+_plan_memory = {}
+
+
+def get_interview_plan(seeker_id):
+    try:
+        rows = get_db().table("seeker_interview_plans").select("plan").eq("seeker_id", seeker_id).limit(1) \
+            .execute().data or []
+        return rows[0]["plan"] if rows else None
+    except Exception as exc:
+        log.info("Interview plan table not available (%s)", type(exc).__name__)
+        return _plan_memory.get(seeker_id)
+
+
+def save_interview_plan(seeker_id, plan):
+    try:
+        get_db().table("seeker_interview_plans").upsert(
+            {"seeker_id": seeker_id, "plan": plan, "updated_at": _now()}, on_conflict="seeker_id").execute()
+    except Exception as exc:
+        log.info("Interview plan table not available (%s)", type(exc).__name__)
+        if len(_plan_memory) > 1000:
+            _plan_memory.clear()
+        _plan_memory[seeker_id] = plan
 
 
 def resume_requirements(seeker, profile, resume):

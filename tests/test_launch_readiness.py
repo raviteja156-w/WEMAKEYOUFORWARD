@@ -12,6 +12,15 @@ import auth_common  # noqa: E402
 import job_store  # noqa: E402
 import seeker_portal  # noqa: E402
 
+def _table(rows):
+    """A query builder whose every step returns itself and whose result is `rows`."""
+    q = mock.MagicMock()
+    for step in ("select", "order", "gte", "range"):
+        getattr(q, step).return_value = q
+    q.execute.return_value.data = rows
+    return q
+
+
 SHORTCUTS = [("GET", "/seeker/skip"), ("POST", "/seeker/skip"), ("GET", "/employer/skip"),
              ("POST", "/employer/skip"), ("GET", "/skip-seeker"), ("GET", "/skip-employer"), ("POST", "/api/demo-role")]
 
@@ -78,8 +87,7 @@ class ProductionModeTests(unittest.TestCase):
     def test_sample_jobs_are_hidden(self):
         rows = [{"id": 1, "is_demo": True, "status": "Approved"}, {"id": 2, "is_demo": False, "status": "Approved"}]
         fake = mock.MagicMock()
-        fake.table.return_value.select.return_value.order.return_value.execute.return_value.data = rows
-        fake.table.return_value.select.return_value.execute.return_value.data = []
+        fake.table.side_effect = lambda name: _table(rows if name == "jobs" else [])
         with mock.patch.object(job_store, "get_db", return_value=fake):
             self.assertEqual([j["id"] for j in job_store._load_jobs()], [2])
 
@@ -108,7 +116,7 @@ class HealthCheckTests(unittest.TestCase):
 class RevenueTrendTests(unittest.TestCase):
     def _fake_orders(self, rows):
         fake = mock.MagicMock()
-        fake.table.return_value.select.return_value.gte.return_value.execute.return_value.data = rows
+        fake.table.return_value = _table(rows)
         return fake
 
     def test_six_months_ending_this_month_with_real_sums(self):

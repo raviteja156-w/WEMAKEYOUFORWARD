@@ -12,11 +12,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from email.message import EmailMessage
 
 from flask import current_app, flash, redirect, request, session, url_for
-from itsdangerous import URLSafeTimedSerializer
 from werkzeug.security import generate_password_hash
+
+import db
+import login_throttle
 
 # ------------------------------------------------------------------ CSRF --
 def csrf_token():
@@ -60,54 +63,115 @@ def demo_enabled():
 
 
 # --------------------------------------------------------- login throttling --
-MAX_FAILED_LOGINS = 5
-LOCKOUT_SECONDS = 15 * 60
+# Counted in the database so every server instance sees the same total (see login_throttle.py).
+MAX_FAILED_LOGINS = login_throttle.MAX_FAILED
+LOCKOUT_SECONDS = login_throttle.LOCKOUT_SECONDS
 # Used to spend the same time hashing when an email doesn't exist (prevents timing leaks).
 DUMMY_HASH = generate_password_hash("jobflex-dummy-password")
-# In-memory tracker. Fine for a single worker (see render.yaml); use Redis if you scale out.
-failed_logins = {}
+failed_logins = login_throttle.memory        # this process's copy; also the fallback if the table is missing
 
 
 def lock_key(scope, email):
     return f"{scope}|{request.remote_addr}|{email}"
 
 
-def is_locked(key):
-    now = time.time()
-    attempts = [t for t in failed_logins.get(key, []) if now - t < LOCKOUT_SECONDS]
-    failed_logins[key] = attempts
-    return len(attempts) >= MAX_FAILED_LOGINS
+is_locked = login_throttle.is_locked
+record_failure = login_throttle.record_failure
+clear_failures = login_throttle.clear
 
 
-def record_failure(key):
-    failed_logins.setdefault(key, []).append(time.time())
-    if len(failed_logins) > 5000:  # keep memory bounded
-        now = time.time()
-        for k in [k for k, ts in failed_logins.items() if not any(now - t < LOCKOUT_SECONDS for t in ts)]:
-            failed_logins.pop(k, None)
+# ------------------------------------------------------- forgot password --
+# Passwords live in Supabase Auth. Supabase emails the link; it opens <role>.reset_password, which receives either
+#   #access_token=...      Supabase's standard email template (the page's script moves it into the form), or
+#   ?token_hash=...        a custom template linking straight to the page (safer against email link scanners).
+# Both work when the email is opened on a different device from the one that asked for it.
+class ResetError(Exception):
+    """Message is safe to show to the visitor. access_token lets them try again (a token_hash works only once)."""
+
+    def __init__(self, message, access_token=""):
+        super().__init__(message)
+        self.access_token = access_token
 
 
-def clear_failures(key):
-    failed_logins.pop(key, None)
+class ResetLinkExpired(ResetError):
+    pass
 
 
-# ----------------------------------------------------------- reset tokens --
-RESET_TOKEN_MAX_AGE = 60 * 60  # 1 hour
+def external_url(endpoint, **values):
+    """Absolute link for emails. Uses PUBLIC_BASE_URL so a forged Host header can never end up in an email."""
+    base = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    return base + url_for(endpoint, **values) if base else url_for(endpoint, _external=True, **values)
 
 
-def make_serializer(salt):
-    return URLSafeTimedSerializer(current_app.secret_key, salt=salt)
+def _auth_api(method, path, body, access_token=None):
+    url, key = _supabase_public_config()
+    headers = {"apikey": key, "Content-Type": "application/json", "Accept": "application/json"}
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
+    return _http_json(urllib.request.Request(f"{url}/auth/v1/{path}", data=json.dumps(body).encode("utf-8"),
+                                             headers=headers, method=method))
 
 
-def pw_fingerprint(password_hash):
-    """Ties a reset link to the current password so it dies once used."""
-    return hashlib.sha256((password_hash or "").encode()).hexdigest()[:16]
+def request_password_reset(email, endpoint):
+    """Ask Supabase to email a reset link. Never tells the caller whether the account exists."""
+    target = os.environ.get("SUPABASE_PASSWORD_RESET_REDIRECT_URL", "").strip() or external_url(endpoint)
+    try:
+        _auth_api("POST", "recover?" + urllib.parse.urlencode({"redirect_to": target}), {"email": email})
+    except Exception as exc:
+        current_app.logger.error("Supabase password reset request failed (%s %s)", type(exc).__name__,
+                                 getattr(exc, "code", ""))
+
+
+def complete_password_reset(password, access_token="", token_hash=""):
+    """Save the new password in Supabase Auth. Returns the account's email address; raises ResetError."""
+    try:
+        if not access_token:
+            access_token = _auth_api("POST", "verify", {"type": "recovery", "token_hash": token_hash})["access_token"]
+        user = _auth_api("PUT", "user", {"password": password}, access_token)
+    except urllib.error.HTTPError as exc:
+        try:
+            code = json.loads(exc.read().decode("utf-8", errors="replace")).get("error_code", "")
+        except (ValueError, AttributeError):
+            code = ""
+        if code == "same_password":
+            raise ResetError("Choose a password you haven't used here before.", access_token) from None
+        if code == "weak_password":
+            raise ResetError("That password is too easy to guess. Choose a stronger one.", access_token) from None
+        if exc.code in (400, 401, 403, 404, 422):
+            raise ResetLinkExpired("This link has expired.") from None
+        raise ResetError("We couldn't update your password right now. Please try again.", access_token) from None
+    except Exception as exc:
+        current_app.logger.error("Password reset could not be completed (%s)", type(exc).__name__)
+        raise ResetError("We couldn't update your password right now. Please try again.", access_token) from None
+    email = (user.get("email") or "").strip().lower()
+    db.end_sessions(email)                          # whoever was signed in with the old password is signed out
+    for scope in ("seeker", "employer"):
+        clear_failures(lock_key(scope, email))
+    return email
+
+
+# ------------------------------------------------------- session validity --
+def mark_login():
+    session["auth_at"] = time.time()
+
+
+def session_is_current(row):
+    """False when this login is older than the account's last password reset."""
+    valid_after = (row or {}).get("sessions_valid_after")
+    if not valid_after:
+        return True
+    try:
+        limit = datetime.fromisoformat(str(valid_after).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return True
+    return session.get("auth_at", 0) >= limit - 5      # servers' clocks can differ by a moment
 
 
 def send_email(to, subject, body):
     host = os.environ.get("SMTP_HOST")
     if not host:
-        current_app.logger.warning("SMTP not configured. Email to %s:\n%s\n%s", to, subject, body)
+        # Never log the address or the text: these emails can contain sign-in links.
+        current_app.logger.warning("SMTP is not configured: an email was not sent (%s).", subject)
         return
     msg = EmailMessage()
     msg["From"] = os.environ.get("MAIL_FROM", "JOBFLEX <no-reply@jobflex.com.au>")
@@ -121,7 +185,7 @@ def send_email(to, subject, body):
                 smtp.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
             smtp.send_message(msg)
     except Exception:  # never reveal mail failures to the visitor
-        current_app.logger.exception("Failed to send email to %s", to)
+        current_app.logger.exception("Failed to send an email (%s)", subject)
 
 
 # -------------------------------------------------------- Supabase Google OAuth --
@@ -160,7 +224,7 @@ def supabase_google_authorize_url(callback_endpoint, role, next_url=None):
     challenge = base64.urlsafe_b64encode(
         hashlib.sha256(verifier.encode("ascii")).digest()
     ).decode("ascii").rstrip("=")
-    callback_url = url_for(callback_endpoint, _external=True)
+    callback_url = url_for(callback_endpoint, _external=True)      # must be the host that holds this session
     session["supabase_oauth_verifier"] = verifier
     session["supabase_oauth_role"] = role
     session["supabase_oauth_next"] = safe_next(next_url) or ""
@@ -197,8 +261,7 @@ def supabase_exchange_oauth_code(code):
     try:
         result = _http_json(req)
     except urllib.error.HTTPError as exc:
-        details = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Supabase OAuth code exchange failed (HTTP {exc.code}): {details[:500]}") from exc
+        raise RuntimeError(f"Supabase OAuth code exchange failed (HTTP {exc.code})") from None
     user = result.get("user")
     if not isinstance(user, dict) or not user.get("email"):
         raise ValueError("Supabase did not return a user with an email address.")
@@ -217,5 +280,5 @@ def google_identity_id(user):
 
 
 def _http_json(req):
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    with urllib.request.urlopen(req, timeout=20) as resp:  # nosec B310 - address is SUPABASE_URL, set by the operator
+        return json.loads(resp.read().decode("utf-8") or "{}")

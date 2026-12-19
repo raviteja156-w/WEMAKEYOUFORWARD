@@ -374,7 +374,7 @@ class LocalSqliteStore:
     def list(self, table, pk, limit=None):
         with self._conn() as c:
             rows = c.execute("SELECT data, etag, rk FROM entities WHERE tbl=? AND pk=? ORDER BY rk"
-                             + (" LIMIT %d" % int(limit) if limit else ""), (table, pk)).fetchall()
+                             + (" LIMIT %d" % int(limit) if limit else ""), (table, pk)).fetchall()  # nosec B608 - int() only
         return [self._out((r[0], r[1]), pk, r[2]) for r in rows]
 
     def ping(self):

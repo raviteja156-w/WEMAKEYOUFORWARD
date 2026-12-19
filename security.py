@@ -17,7 +17,8 @@ def install_security(app):
     @app.before_request
     def validate_host_header():
         allowed_str = os.environ.get("ALLOWED_HOSTS", "").strip()
-        if not allowed_str:
+        # Azure's health probe calls the server by its internal address, not by the website's name.
+        if not allowed_str or request.path == "/healthz":
             return
         allowed = {h.strip().lower() for h in allowed_str.split(",") if h.strip()}
         host = (request.host or "").strip().lower()
@@ -26,6 +27,13 @@ def install_security(app):
         host_no_port = host.split(":")[0] if ":" in host else host
         if host not in allowed and host_no_port not in allowed:
             abort(400)
+
+    @app.before_request
+    def refuse_cross_site_changes():
+        """No other website may change anything here. Second layer behind the SameSite cookies and form tokens; it
+        also covers the JSON addresses. Browsers always send this header; servers (Stripe webhook) never do."""
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("Sec-Fetch-Site") == "cross-site":
+            abort(403)
 
     @app.before_request
     def basic_rate_limit():

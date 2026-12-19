@@ -7,18 +7,16 @@ Routes (all under /employer):
     POST      /logout          Sign out
     GET/POST  /setup           Company profile (first-time setup and later edits)
     GET/POST  /forgot          Request a password-reset link
-    GET/POST  /reset/<token>   Choose a new password
+    GET/POST  /reset           Choose a new password (opened from the Supabase email)
     GET       /google          Start "Continue with Google"
     GET       /google/callback Finish "Continue with Google"
 """
-import hmac
 import os
 import secrets
 from functools import wraps
 
 from flask import (Blueprint, current_app, flash, g, jsonify, redirect, render_template,
                    request, session, url_for)
-from itsdangerous import BadSignature, SignatureExpired
 from werkzeug.security import generate_password_hash
 
 import auth_common as ac
@@ -28,7 +26,6 @@ from auth_common import csrf_token, safe_next  # noqa: F401  (csrf_token is expo
 
 bp = Blueprint("employer", __name__, url_prefix="/employer")
 
-RESET_SALT = "employer-password-reset"
 
 # Text + routing used by the shared templates in templates/auth/
 CFG = {
@@ -53,6 +50,8 @@ def current_employer():
     """The signed-in employer row, or None. Cached for the request."""
     if "employer" not in g:
         g.employer = db.get_employer(session.get("employer_id"))
+        if g.employer and not ac.session_is_current(g.employer):
+            g.employer = None
         if g.employer is None:
             session.pop("employer_id", None)
     return g.employer
@@ -96,6 +95,7 @@ def employer_required(view):
 def _start_session(employer_id):
     session.clear()  # new session on login prevents session fixation
     session["employer_id"] = employer_id
+    ac.mark_login()
     session.permanent = True
     db.touch_login(employer_id)
 
@@ -139,7 +139,7 @@ def register():
                     auth = db.get_auth_client()
                     redirect_to = (
                         os.environ.get("SUPABASE_EMPLOYER_CONFIRM_REDIRECT_URL", "").strip()
-                        or url_for("employer.login", _external=True)
+                        or ac.external_url("employer.login")
                     )
                     result = auth.auth.sign_up({
                         "email": email,
@@ -330,40 +330,37 @@ def forgot():
             errors["email"] = err
         else:
             # Employer accounts are provisioned by an administrator; Supabase handles reset email.
-            try:
-                auth = db.get_auth_client()
-                redirect_to = os.environ.get("SUPABASE_PASSWORD_RESET_REDIRECT_URL")
-                options = {"redirect_to": redirect_to} if redirect_to else None
-                if options:
-                    auth.auth.reset_password_for_email(email, options=options)
-                else:
-                    auth.auth.reset_password_for_email(email)
-            except Exception:
-                current_app.logger.exception("Supabase employer password reset request failed")
+            ac.request_password_reset(email, "employer.reset_password")
             sent = True  # same response whether or not the account exists
     return render_template("auth/forgot.html", cfg=CFG, sent=sent, errors=errors, email=email)
 
 
-@bp.route("/reset/<token>", methods=["GET", "POST"])
-def reset(token):
-    try:
-        data = ac.make_serializer(RESET_SALT).loads(token, max_age=ac.RESET_TOKEN_MAX_AGE)
-    except (BadSignature, SignatureExpired):
-        return render_template("auth/reset.html", cfg=CFG, invalid=True, errors={}), 400
-    emp = db.get_employer(data.get("id"))
-    if not emp or not hmac.compare_digest(data.get("fp", ""), ac.pw_fingerprint(emp["password_hash"])):
-        return render_template("auth/reset.html", cfg=CFG, invalid=True, errors={}), 400  # link already used
-
-    errors = {}
-    if request.method == "POST":
-        password = request.form.get("password", "")
-        if err := v.validate_new_password(password):
+@bp.route("/reset", methods=["GET", "POST"])
+def reset_password():
+    """Landing page of the Supabase reset email: choose a new password (see auth_common)."""
+    errors, form = {}, request.form
+    access_token = form.get("access_token", "").strip()
+    token_hash = (form.get("token_hash") or request.args.get("token_hash") or "").strip()
+    invalid = bool(request.args.get("error") or request.args.get("error_code"))
+    if request.method == "POST" and not invalid:
+        password = form.get("password", "")
+        if not access_token and not token_hash:
+            invalid = True
+        elif err := v.validate_new_password(password):
             errors["password"] = err
         else:
-            db.update_employer(emp["id"], password_hash=generate_password_hash(password))
-            flash("Password updated. Log in with your new password.", "success")
-            return redirect(url_for("employer.login"))
-    return render_template("auth/reset.html", cfg=CFG, invalid=False, errors=errors, token=token)
+            try:
+                ac.complete_password_reset(password, access_token, token_hash)
+                session.clear()
+                flash("Password updated. Log in with your new password.", "success")
+                return redirect(url_for("employer.login"))
+            except ac.ResetLinkExpired:
+                invalid = True
+            except ac.ResetError as exc:
+                errors["password"] = str(exc)
+                access_token = exc.access_token or access_token
+    return render_template("auth/reset.html", cfg=CFG, invalid=invalid, errors=errors, access_token=access_token,
+                           token_hash=token_hash), 400 if invalid else 200
 
 
 # -------------------------------------------------------------- Google --

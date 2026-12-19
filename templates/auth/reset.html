@@ -3,17 +3,43 @@
 {% block title %}Choose a new password — JOBFLEX{% endblock %}
 
 {% block card %}
-{% if invalid %}
+<div id="reset-expired"{% if not invalid %} hidden{% endif %}>
 <h1 class="auth-title">This link has expired</h1>
 <p class="auth-sub">Reset links work once and expire after 1 hour. Request a new one to continue.</p>
 <a href="{{ url_for(cfg.bp ~ '.forgot') }}" class="btn btn-accent btn-block mt-6"><span class="btn-label">Request a new link</span></a>
-{% else %}
+</div>
+{% if not invalid %}
+<div id="reset-choose">
 <h1 class="auth-title">Choose a new password</h1>
 <p class="auth-sub">Use at least 8 characters, with a letter and a number.</p>
-<form method="post" action="{{ url_for(cfg.bp ~ '.reset', token=token) }}" data-auth-form>
+<noscript><p class="auth-sub">Please turn on JavaScript in your browser to use this link.</p></noscript>
+<form method="post" action="{{ url_for(cfg.bp ~ '.reset_password') }}" data-auth-form>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="access_token" id="access_token" value="{{ access_token }}">
+  <input type="hidden" name="token_hash" id="token_hash" value="{{ token_hash }}">
   {{ password_field('password', 'New password', errors, placeholder='Create a new password', autocomplete='new-password') }}
   <button type="submit" class="btn btn-accent btn-block mt-6"><span class="btn-label">Update password</span><i data-lucide="arrow-right" class="w-4 h-4"></i></button>
 </form>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{{ super() }}
+{% if not invalid %}
+<script>
+  // Supabase puts the one-time login after the # in the link, which browsers never send to a server.
+  // Move it into the form and remove it from the address bar and history straight away.
+  (function () {
+    const token = document.getElementById('access_token');
+    const sent = new URLSearchParams(window.location.hash.slice(1));
+    if (sent.get('access_token')) token.value = sent.get('access_token');
+    history.replaceState(null, '', window.location.pathname);
+    if (!token.value && !document.getElementById('token_hash').value) {
+      document.getElementById('reset-choose').hidden = true;
+      document.getElementById('reset-expired').hidden = false;
+    }
+  })();
+</script>
 {% endif %}
 {% endblock %}
