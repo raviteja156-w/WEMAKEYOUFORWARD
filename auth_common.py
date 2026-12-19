@@ -8,6 +8,7 @@ import json
 import os
 import secrets
 import smtplib
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -179,13 +180,34 @@ def send_email(to, subject, body):
     msg["Subject"] = subject
     msg.set_content(body)
     try:
-        with smtplib.SMTP(host, int(os.environ.get("SMTP_PORT", "587")), timeout=10) as smtp:
-            smtp.starttls()
+        port, security = smtp_settings()
+        context = ssl.create_default_context()      # checks the server's certificate
+        if security == "ssl":
+            smtp = smtplib.SMTP_SSL(host, port, timeout=10, context=context)
+        else:
+            smtp = smtplib.SMTP(host, port, timeout=10)
+        with smtp:
+            if security == "starttls":
+                smtp.starttls(context=context)
             if os.environ.get("SMTP_USER"):
                 smtp.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
             smtp.send_message(msg)
     except Exception:  # never reveal mail failures to the visitor
         current_app.logger.exception("Failed to send an email (%s)", subject)
+
+
+def smtp_settings():
+    """(port, security) for outgoing mail.
+
+    SMTP_SECURITY may be "ssl" (implicit TLS, usually port 465), "starttls"
+    (usually 587) or empty: then port 465 means ssl and any other port starttls.
+    Plain unencrypted SMTP is not offered, so passwords never cross the network in clear.
+    """
+    port = int(os.environ.get("SMTP_PORT") or "587")
+    security = (os.environ.get("SMTP_SECURITY") or "").strip().lower()
+    if security not in ("ssl", "starttls"):
+        security = "ssl" if port == 465 else "starttls"
+    return port, security
 
 
 # -------------------------------------------------------- Supabase Google OAuth --

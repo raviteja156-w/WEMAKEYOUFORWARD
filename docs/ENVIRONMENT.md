@@ -48,7 +48,8 @@ SMTP under Supabase -> Authentication -> Emails.
 | `LOCATION_SCOPE` | `AU` or `WORLD`; an admin can change it later | Optional |
 | `ADMIN_ALLOWED_IPS` | only these addresses can open the admin pages | Optional |
 | `AUTH_RATE_LIMIT_PER_MINUTE`, `JOBS_CACHE_SECONDS`, `STATIC_MAX_AGE` | defaults `20`, `10`, `3600` | Optional |
-| `SMTP_PORT` | `587` | Optional |
+| `SMTP_PORT` | `587`; VentraIP email uses `465` | Optional |
+| `SMTP_SECURITY` | `ssl` or `starttls`; empty picks `ssl` for port 465, otherwise `starttls` | Optional |
 | `SUPABASE_PASSWORD_RESET_REDIRECT_URL`, `SUPABASE_EMPLOYER_CONFIRM_REDIRECT_URL` | leave empty | Optional |
 
 Other names still accepted: `SUPABASE_SECRET_KEY` (2), `SUPABASE_PUBLISHABLE_KEY` (3), `DATA_ENCRYPTION_KEYS` (several keys,
