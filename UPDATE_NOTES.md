@@ -85,3 +85,36 @@ Leave it empty (or `0`) on the live site. No database migration and no new packa
 - New: `tests/test_launch_readiness.py` (13 tests, all pass).
 - Full suite without Supabase keys: 136 passed, 48 failed, 3 skipped. The original code gives 123 passed and the
   **same 48 failures**. Run the suite with Supabase keys before merging; this update has not been tested on the live database.
+
+---
+
+# Update 4 - Production architecture, step 1: the code (Dec 2026)
+
+## Action needed
+1. `pip install -r requirements.txt` (adds the Azure monitoring libraries).
+2. Supabase -> SQL Editor: run `supabase/migration_007_storage_and_shared_state.sql` once. It only adds things.
+   The site also works before that, without CV files and with a separate lockout on each server.
+3. Supabase -> Authentication -> URL Configuration: allow `/seeker/reset` and `/employer/reset` on your domain.
+4. Production now **refuses to start** without `SECRET_KEY` (32+ characters), `SUPABASE_URL` and the service-role key.
+   All settings: `docs/ENVIRONMENT.md`.
+
+## Fixed
+- Job seekers without applications were shown invented ones. Now only in demo mode.
+- "Forgot password" now works end to end, and a reset signs out other browsers.
+- Job lists, application counts and revenue stopped at 1,000 rows.
+- Text typed by users or returned by the AI could run as code on the applicants, job details, interview and resume pages.
+- Emails with links and addresses were written to the log.
+- The interview planner failed when the AI returned too few days.
+- Word (.docx) resumes were offered but not read.
+
+## New
+- CV file: upload, replace, download, delete. Private storage, checked by content, links expire after 60 seconds.
+  Only employers whose jobs the person applied to can download it. Files are not scanned for viruses.
+- Login lockout and interview plans are shared by all servers.
+- Real visitor address behind Cloudflare and Azure. Changes requested by other websites are refused.
+- `/readyz` (database reachable?) next to `/healthz`. Application Insights without emails, codes or visitor addresses.
+- GitHub Actions: tests and security checks on every push. Azure deployment stays off until `AZURE_DEPLOY_ENABLED` is `true`.
+
+## Tests
+`pip install -r requirements-dev.txt` and `python -m pytest tests`. They need no keys: the database is an offline copy, so
+one manual test against a real Supabase test project is still needed before launch.

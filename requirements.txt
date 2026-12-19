@@ -16,3 +16,7 @@ qrcode==8.2                # TOTP enrollment QR code (rendered server-side as SV
 azure-data-tables==12.7.0  # admin store: Azure Table Storage
 azure-identity>=1.17,<2.0  # managed identity for Table Storage / Key Vault
 azure-keyvault-secrets>=4.8,<5.0
+
+# --- Monitoring (Azure Application Insights; off without a connection string) ---
+azure-monitor-opentelemetry>=1.8,<2.0
+opentelemetry-instrumentation-httpx>=0.60b0

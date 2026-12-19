@@ -158,6 +158,8 @@ async function submitApplication(jobId) {
   const result = await seekerPost(`/api/jobs/${jobId}/apply`, { cover_note: note });
   if (!result) return;
   const meta = JSON.parse(document.getElementById('job-meta')?.textContent || '{}');
+  const company = document.createElement('i');      // company names are typed by employers: escape them
+  company.textContent = meta.company || 'The employer';
   const body = document.getElementById('apply-modal-body');
   body.innerHTML = `
     <div class="p-12 text-center">
@@ -165,7 +167,7 @@ async function submitApplication(jobId) {
         <i data-lucide="check-circle-2" class="w-7 h-7" style="color:#0E7A64"></i>
       </div>
       <h3 class="font-display font-semibold text-lg text-navy">Application submitted</h3>
-      <p class="text-sm text-ink/60 mt-1.5 max-w-xs mx-auto">${meta.company || 'The employer'} will review your application. Track its progress from My Applications.</p>
+      <p class="text-sm text-ink/60 mt-1.5 max-w-xs mx-auto">${company.innerHTML} will review your application. Track its progress from My Applications.</p>
       <div class="flex justify-center gap-2 mt-6">
         <button onclick="location.reload()" class="btn btn-outline">Close</button>
         <a href="${meta.appsUrl || '/seeker/applications'}" class="btn btn-primary">My Applications</a>

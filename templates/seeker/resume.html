@@ -136,6 +136,27 @@
     <a href="#resume-form" class="btn btn-soft btn-sm" onclick="document.getElementById('summary').focus()">Edit Summary</a>
   </div>
 
+  <!-- CV file kept in private storage -->
+  <div class="card p-4 md:p-5 flex items-center gap-4 flex-wrap rounded-2xl" id="cv-card">
+    <span class="w-12 h-12 rounded-xl bg-cream-dim flex items-center justify-center text-indigo shrink-0"><i data-lucide="paperclip" class="w-6 h-6"></i></span>
+    <div class="flex-1 min-w-[200px]">
+      <p class="font-display font-semibold text-navy">My CV file</p>
+      {% if cv %}
+      <p class="text-xs text-ink/60 break-words">{{ cv.file_name }} · saved {{ cv.uploaded_label }}</p>
+      {% else %}
+      <p class="text-xs text-ink/60">No CV file saved. PDF, Word (.docx) or text, up to 5 MB.</p>
+      {% endif %}
+      <p class="text-xs text-ink/50 mt-1">Only employers whose jobs you apply to can download it. You can delete it at any time.</p>
+      <p class="text-xs text-rose mt-1" id="cv-error" role="alert" hidden></p>
+    </div>
+    <input type="file" id="cv-file" accept=".pdf,.docx,.txt" class="sr-only" aria-label="Choose CV file" tabindex="-1">
+    <button type="button" class="btn btn-accent btn-sm" id="cv-upload"><i data-lucide="upload" class="w-4 h-4"></i><span>{{ 'Replace' if cv else 'Upload CV' }}</span></button>
+    {% if cv %}
+    <a class="btn btn-soft btn-sm" href="{{ url_for('seeker.cv_download') }}"><i data-lucide="download" class="w-4 h-4"></i>Download</a>
+    <button type="button" class="btn btn-ghost btn-sm text-rose" id="cv-delete"><i data-lucide="trash-2" class="w-4 h-4"></i>Delete</button>
+    {% endif %}
+  </div>
+
   <div class="grid lg:grid-cols-[400px_1fr] gap-6 items-start">
     <!-- Editor -->
     <form method="post" action="{{ url_for('seeker.resume') }}" id="resume-form" class="card p-5 md:p-6">
@@ -237,6 +258,8 @@
 
 {% block scripts %}
 <script>
+  // AI replies and file names are not trusted: escape them before building HTML.
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   // Template Preview Wiring
   const sheet = document.getElementById('resume-sheet');
   const summaryInput = document.getElementById('summary');
@@ -335,7 +358,7 @@
       (data.report.points_to_increase_weightage || []).forEach((pt) => {
         const li = document.createElement('li');
         li.className = 'flex items-start gap-2 bg-white/5 p-2 rounded-lg';
-        li.innerHTML = `<span class="text-amber-400 font-bold shrink-0">▸</span><span>${pt}</span>`;
+        li.innerHTML = `<span class="text-amber-400 font-bold shrink-0">▸</span><span>${esc(pt)}</span>`;
         weightageList.appendChild(li);
       });
       weightageSec.classList.remove('hidden');
@@ -433,7 +456,7 @@
         summaryOut.textContent = lastOptimizedData.professional_summary;
         document.getElementById('r-headline').textContent = lastOptimizedData.target_role;
         const skillsContainer = document.getElementById('r-skills');
-        skillsContainer.innerHTML = flatSkills.map(s => `<span class="r-chip">${s}</span>`).join(' ');
+        skillsContainer.innerHTML = flatSkills.map(s => `<span class="r-chip">${esc(s)}</span>`).join(' ');
         alert("Success! Your 92%+ ATS resume summary and skills have been applied to your JOBFLEX profile and preview!");
       }
     } catch (err) {
@@ -450,11 +473,45 @@
     navigator.clipboard.writeText(lastOptimizedData.full_markdown_text);
     alert("Copied 92%+ ATS resume markdown to clipboard!");
   });
+  // Saved CV file
+  (function () {
+    const input = document.getElementById('cv-file');
+    const error = document.getElementById('cv-error');
+    const upload = document.getElementById('cv-upload');
+    const send = async (url, body) => {
+      error.hidden = true;
+      upload.disabled = true;
+      let problem = '';
+      try {
+        const res = await fetch(url, { method: 'POST', body });
+        const data = await res.json().catch(() => ({}));
+        if (!data.ok) problem = data.error || 'Something went wrong. Please try again.';
+      } catch (err) {
+        problem = 'Network error. Please try again.';
+      }
+      if (!problem) { location.reload(); return; }
+      error.textContent = problem;
+      error.hidden = false;
+      upload.disabled = false;
+      input.value = '';
+    };
+    upload.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => {
+      if (!input.files[0]) return;
+      const form = new FormData();
+      form.append('cv_file', input.files[0]);
+      send('/api/seeker/cv', form);
+    });
+    document.getElementById('cv-delete')?.addEventListener('click', () => {
+      if (confirm('Delete your saved CV file? Employers will no longer be able to download it.')) send('/api/seeker/cv/delete');
+    });
+  })();
+
   // Reset / Clear Resume
   const btnReset = document.getElementById('btn-reset-resume');
   if (btnReset) {
     btnReset.addEventListener('click', async () => {
-      if (!confirm("Are you sure you want to clear your uploaded resume file and reset your summary?")) return;
+      if (!confirm("Are you sure you want to delete your saved CV file and reset your summary?")) return;
       try {
         const resp = await fetch('/api/seeker/resume/reset', { method: 'POST' });
         const res = await resp.json();

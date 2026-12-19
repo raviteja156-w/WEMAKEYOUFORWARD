@@ -1,6 +1,3 @@
-import hmac
-import json
-
 import click
 import os
 import secrets
@@ -22,11 +19,15 @@ import employer_auth
 import seeker_auth
 import seeker_portal
 import chatbot
+import client_ip
+import cv_files
 import encryption
 import geo
 import payments
 import admin_auth
 import admin_routes
+import monitoring
+import runtime_config
 import settings_store
 import validators as v
 import excel_service
@@ -35,11 +36,12 @@ import seeker_store as store
 from employer_auth import current_company, current_employer, employer_required
 from seeker_auth import current_seeker, seeker_required
 
+runtime_config.check()          # production stops here, with a clear message, if a required setting is missing
 app = Flask(__name__)
+monitoring.start(app)           # Application Insights; does nothing without a connection string
 
 # --- Security / session config -------------------------------------------------
-# Set SECRET_KEY in the environment for production. Without it a random key is used,
-# which is fine locally but signs everyone out whenever the server restarts.
+# Without SECRET_KEY a random key is used: fine locally (everyone is signed out on restart), refused in production.
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -51,7 +53,9 @@ app.config.update(
     # Browsers may reuse CSS/JS/images for an hour instead of re-downloading them on every page.
     SEND_FILE_MAX_AGE_DEFAULT=int(os.environ.get("STATIC_MAX_AGE", "3600")),
 )
-# Trust one proxy hop (Render, Heroku, nginx) so https URLs and client IPs are correct.
+# Trust one proxy hop (Azure App Service, Render, nginx) so https URLs are correct, then replace Cloudflare's own
+# address with the visitor's (see client_ip.py). ProxyFix is outermost, so it runs first.
+app.wsgi_app = client_ip.ClientIPMiddleware(app.wsgi_app)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 db.init_app(app)
@@ -228,6 +232,27 @@ def healthz():
     resp = jsonify({"ok": True})
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+_ready = {"at": -1e9, "ok": False}
+
+
+@app.get("/readyz")
+def readyz():
+    """Can this server reach the database? For monitoring and the check after a deployment. The answer is reused
+    for 5 seconds so the address cannot be used to flood the database. Do NOT use it as Azure's health check path:
+    a short database outage would make Azure restart every healthy server (use /healthz there)."""
+    if time.monotonic() - _ready["at"] > 5:
+        try:
+            db.get_db().table("jobs").select("id").limit(1).execute()
+            _ready["ok"] = True
+        except Exception as exc:
+            app.logger.error("Readiness check: database not reachable (%s)", type(exc).__name__)
+            _ready["ok"] = False
+        _ready["at"] = time.monotonic()
+    resp = jsonify({"ok": _ready["ok"]})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, 200 if _ready["ok"] else 503
 
 
 # ---------------------------------------------------------------- pages --
@@ -486,6 +511,7 @@ def api_demo_role():
         if row:
             session.clear()
             session["seeker_id"] = row["id"]
+            auth_common.mark_login()
             session["demo_role"] = "seeker"
             session.permanent = True
             return jsonify({"ok": True, "role": "seeker", "redirect": url_for("seeker_dashboard")})
@@ -498,6 +524,7 @@ def api_demo_role():
         if emp:
             session.clear()
             session["employer_id"] = emp["id"]
+            auth_common.mark_login()
             session["demo_role"] = "employer"
             session.permanent = True
             return jsonify({"ok": True, "role": "employer", "redirect": url_for("employer_dashboard")})
@@ -595,6 +622,21 @@ def api_move_stage(candidate_id):
     if job_store.move_stage(current_employer(), candidate_id, new_stage):
         return jsonify({"ok": True, "stage": new_stage})
     return jsonify({"ok": False}), 404
+
+
+@app.get("/employer/applicants/<int:application_id>/cv")
+@employer_required
+def employer_applicant_cv(application_id):
+    """CV of someone who applied to one of THIS employer's jobs (anyone else's application answers 404)."""
+    application = job_store.applicant_for_employer(current_employer(), application_id)
+    try:
+        target = cv_files.link(application["seeker_id"]) if application else None
+    except cv_files.CVUnavailable as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("applicants"))
+    if not target:
+        return render_template("404.html"), 404
+    return redirect(target)
 
 
 @app.post("/api/admin/jobs/<int:job_id>/moderate")
@@ -866,4 +908,4 @@ if (os.environ.get("JOBFLEX_SEED_DEMO") == "1" or os.environ.get("NEXORA_SEED_DE
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(debug=True, port=5000)  # nosec B201 - developer's own computer only; servers start with gunicorn

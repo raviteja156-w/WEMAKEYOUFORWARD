@@ -404,7 +404,7 @@ def parse_job_docx(raw_bytes, max_jobs=None) -> dict:
             if info.file_size > 20 * 1024 * 1024:            # zip-bomb guard
                 return _fail("This Word document is too large.")
             xml = zf.read(info)
-        root = ET.fromstring(xml)                            # ElementTree does not resolve external entities
+        root = ET.fromstring(xml)                            # nosec B314 - external entities are not resolved
     except Exception:
         return _fail("This Word file could not be read. Save it as .docx and try again.")
     body = root.find(_W + "body")

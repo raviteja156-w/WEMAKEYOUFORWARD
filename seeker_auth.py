@@ -7,20 +7,17 @@ Routes (all under /seeker):
     GET/POST  /login          Sign in
     POST      /logout         Sign out
     GET/POST  /forgot         Request a password-reset link
-    GET/POST  /reset/<token>  Choose a new password
+    GET/POST  /reset          Choose a new password (opened from the Supabase email)
     GET       /google         Start "Continue with Google"
     GET       /google/callback
 
 Portal pages (profile, applications, resume, matches, upgrade) live in seeker_portal.py.
 """
-import hmac
-import os
 import secrets
 from functools import wraps
 
 from flask import (Blueprint, current_app, flash, g, jsonify, redirect, render_template,
                    request, session, url_for)
-from itsdangerous import BadSignature, SignatureExpired
 from werkzeug.security import generate_password_hash
 
 import auth_common as ac
@@ -30,7 +27,6 @@ from auth_common import safe_next
 
 bp = Blueprint("seeker", __name__, url_prefix="/seeker")
 
-RESET_SALT = "seeker-password-reset"
 CFG = {
     "bp": "seeker",
     "page_label": "Job seeker",
@@ -51,6 +47,8 @@ def current_seeker():
     """The signed-in seeker row, or None. Cached for the request."""
     if "seeker" not in g:
         g.seeker = store.get_seeker(session.get("seeker_id"))
+        if g.seeker and not ac.session_is_current(g.seeker):
+            g.seeker = None
         if g.seeker is None:
             session.pop("seeker_id", None)
     return g.seeker
@@ -74,6 +72,7 @@ def seeker_required(view):
 def _start_session(seeker_id):
     session.clear()  # new session on login prevents session fixation (and signs out any employer login)
     session["seeker_id"] = seeker_id
+    ac.mark_login()
     session.permanent = True
     store.touch_login(seeker_id)
 
@@ -211,40 +210,37 @@ def forgot():
             errors["email"] = err
         else:
             # Supabase Auth sends the reset email; keep response generic to prevent email enumeration.
-            try:
-                auth = __import__("db").get_auth_client()
-                redirect_to = os.environ.get("SUPABASE_PASSWORD_RESET_REDIRECT_URL")
-                options = {"redirect_to": redirect_to} if redirect_to else None
-                if options:
-                    auth.auth.reset_password_for_email(email, options=options)
-                else:
-                    auth.auth.reset_password_for_email(email)
-            except Exception:
-                current_app.logger.exception("Supabase seeker password reset request failed")
+            ac.request_password_reset(email, "seeker.reset_password")
             sent = True
     return render_template("auth/forgot.html", cfg=CFG, sent=sent, errors=errors, email=email)
 
 
-@bp.route("/reset/<token>", methods=["GET", "POST"])
-def reset(token):
-    try:
-        data = ac.make_serializer(RESET_SALT).loads(token, max_age=ac.RESET_TOKEN_MAX_AGE)
-    except (BadSignature, SignatureExpired):
-        return render_template("auth/reset.html", cfg=CFG, invalid=True, errors={}), 400
-    row = store.get_seeker(data.get("id"))
-    if not row or not hmac.compare_digest(data.get("fp", ""), ac.pw_fingerprint(row["password_hash"])):
-        return render_template("auth/reset.html", cfg=CFG, invalid=True, errors={}), 400  # link already used
-
-    errors = {}
-    if request.method == "POST":
-        password = request.form.get("password", "")
-        if err := v.validate_new_password(password):
+@bp.route("/reset", methods=["GET", "POST"])
+def reset_password():
+    """Landing page of the Supabase reset email: choose a new password (see auth_common)."""
+    errors, form = {}, request.form
+    access_token = form.get("access_token", "").strip()
+    token_hash = (form.get("token_hash") or request.args.get("token_hash") or "").strip()
+    invalid = bool(request.args.get("error") or request.args.get("error_code"))
+    if request.method == "POST" and not invalid:
+        password = form.get("password", "")
+        if not access_token and not token_hash:
+            invalid = True
+        elif err := v.validate_new_password(password):
             errors["password"] = err
         else:
-            store.update_seeker(row["id"], password_hash=generate_password_hash(password))
-            flash("Password updated. Log in with your new password.", "success")
-            return redirect(url_for("seeker.login"))
-    return render_template("auth/reset.html", cfg=CFG, invalid=False, errors=errors, token=token)
+            try:
+                ac.complete_password_reset(password, access_token, token_hash)
+                session.clear()
+                flash("Password updated. Log in with your new password.", "success")
+                return redirect(url_for("seeker.login"))
+            except ac.ResetLinkExpired:
+                invalid = True
+            except ac.ResetError as exc:
+                errors["password"] = str(exc)
+                access_token = exc.access_token or access_token
+    return render_template("auth/reset.html", cfg=CFG, invalid=invalid, errors=errors, access_token=access_token,
+                           token_hash=token_hash), 400 if invalid else 200
 
 
 # -------------------------------------------------------------- Google --

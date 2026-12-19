@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from flask import g, has_app_context
 
 import auth_common
+import cv_files
 from db import get_db
 import encryption
 
@@ -67,8 +68,23 @@ def _shape(row, counts):
     return job
 
 
+# PostgREST returns at most 1,000 rows per response (Supabase default "Max rows"), silently dropping the rest.
+PAGE_ROWS = 1000
+
+
+def _all_rows(query):
+    """Every row of query(), read in pages. query() must build a fresh request with a stable order each time."""
+    rows = query().execute().data or []
+    last = len(rows)
+    while last == PAGE_ROWS:
+        page = query().range(len(rows), len(rows) + PAGE_ROWS - 1).execute().data or []
+        rows += page
+        last = len(page)
+    return rows
+
+
 def _application_counts():
-    rows = get_db().table("applications").select("job_id").execute().data or []
+    rows = _all_rows(lambda: get_db().table("applications").select("id,job_id").order("id"))
     return Counter(r["job_id"] for r in rows)
 
 
@@ -87,7 +103,7 @@ _cache_lock = _threading.Lock()
 
 def _load_jobs():
     try:
-        rows = get_db().table("jobs").select("*").order("created_at", desc=True).execute().data or []
+        rows = _all_rows(lambda: get_db().table("jobs").select("*").order("created_at", desc=True).order("id"))
         if not auth_common.demo_enabled():           # sample jobs are never shown in production
             rows = [r for r in rows if not r.get("is_demo")]
         counts = _application_counts()
@@ -300,7 +316,7 @@ def delete_employer_account(employer_id):
         return True, "Employer account deleted."
     except Exception as exc:
         log.error("Failed to delete employer %s: %s", employer_id, exc)
-        return False, str(exc)
+        return False, "Could not delete the account. Please try again."
 
 
 def admin_delete_user(user_type, user_id):
@@ -341,15 +357,18 @@ def candidates_for_employer(employer):
         my_jobs = {j["id"]: j for j in jobs_for_employer(employer)}
         if not my_jobs:
             return []
-        apps = [encryption.decrypt_row("applications", a) for a in (get_db().table("applications").select("*").in_("job_id", list(my_jobs))
-                .order("applied_at", desc=True).execute().data or [])]
+        apps = [encryption.decrypt_row("applications", a) for a in _all_rows(
+            lambda: get_db().table("applications").select("*").in_("job_id", list(my_jobs))
+            .order("applied_at", desc=True).order("id"))]
         seeker_ids = list({a["seeker_id"] for a in apps})
         seekers, profiles = {}, {}
-        if seeker_ids:
-            for r in get_db().table("seekers").select("id,email,full_name").in_("id", seeker_ids).execute().data or []:
+        for start in range(0, len(seeker_ids), 200):      # ids travel in the URL, so ask in short batches
+            ids = seeker_ids[start:start + 200]
+            for r in get_db().table("seekers").select("id,email,full_name").in_("id", ids).execute().data or []:
                 seekers[r["id"]] = encryption.decrypt_row("seekers", r)
-            for r in get_db().table("seeker_profiles").select("*").in_("seeker_id", seeker_ids).execute().data or []:
+            for r in get_db().table("seeker_profiles").select("*").in_("seeker_id", ids).execute().data or []:
                 profiles[r["seeker_id"]] = encryption.decrypt_row("seeker_profiles", r)
+        with_cv = cv_files.owners(seeker_ids)
         out = []
         for a in apps:
             job, person, prof = my_jobs[a["job_id"]], seekers.get(a["seeker_id"], {}), profiles.get(a["seeker_id"], {})
@@ -370,6 +389,7 @@ def candidates_for_employer(employer):
                 "applied_date": str(a.get("applied_at") or "")[:10],
                 "stage": a.get("stage") or "New",
                 "cover_note": a.get("cover_note", ""),
+                "has_cv": a["seeker_id"] in with_cv,
                 "avatar_initials": "".join(p[0] for p in name.split()[:2]).upper() or "?",
             })
         return out
@@ -378,14 +398,15 @@ def candidates_for_employer(employer):
         return []
 
 
-def move_stage(employer, application_id, new_stage):
-    if new_stage not in STAGES:
-        return False
+def applicant_for_employer(employer, application_id):
+    """The application row if it belongs to one of this employer's jobs, else None."""
     rows = get_db().table("applications").select("*").eq("id", application_id).limit(1).execute().data or []
-    if not rows:
-        return False
-    job = get_job(rows[0]["job_id"])
-    if not job or not _owns(employer, job):
+    job = get_job(rows[0]["job_id"]) if rows else None
+    return rows[0] if job and _owns(employer, job) else None
+
+
+def move_stage(employer, application_id, new_stage):
+    if new_stage not in STAGES or not applicant_for_employer(employer, application_id):
         return False
     values = {"stage": new_stage, "updated_at": _now().isoformat()}
     if new_stage in STAGE_TO_STATUS:
@@ -400,6 +421,10 @@ def record_order(employer_id, job_id, package):
                                          "amount": package["price"]}).execute()
 
 
+def _orders_since(day):
+    return _all_rows(lambda: get_db().table("job_orders").select("id,amount,created_at").gte("created_at", day).order("id"))
+
+
 # -------------------------------------------------------- admin / stats --
 def platform_stats():
     try:
@@ -408,7 +433,7 @@ def platform_stats():
         seekers = db.table("seekers").select("id", count="exact", head=True).execute().count or 0
         employers = db.table("employers").select("id", count="exact", head=True).execute().count or 0
         month_start = date.today().replace(day=1).isoformat()
-        orders = db.table("job_orders").select("amount,created_at").gte("created_at", month_start).execute().data or []
+        orders = _orders_since(month_start)
         return {"total_users": seekers + employers, "employers": employers,
                 "revenue_month": int(sum(float(o.get("amount") or 0) for o in orders))}
     except Exception as exc:
@@ -429,8 +454,7 @@ def revenue_by_month(months=6):
     sums = {k: 0.0 for k in keys}
     try:
         start = date(*keys[0], 1).isoformat()
-        rows = get_db().table("job_orders").select("amount,created_at").gte("created_at", start).execute().data or []
-        for o in rows:
+        for o in _orders_since(start):
             stamp = str(o.get("created_at") or "")
             key = (int(stamp[:4]), int(stamp[5:7])) if len(stamp) >= 7 and stamp[:4].isdigit() else None
             if key in sums:

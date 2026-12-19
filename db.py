@@ -69,6 +69,16 @@ def touch_login(employer_id):
     from datetime import datetime, timezone
     get_db().table("employers").update({"last_login_at": datetime.now(timezone.utc).isoformat()}).eq("id", employer_id).execute()
 
+def end_sessions(email):
+    """Sign out every browser that logged in to this account before now (used after a password reset)."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    for table in ("seekers", "employers"):
+        try:
+            get_db().table(table).update({"sessions_valid_after": now}).eq("email", (email or "").lower()).execute()
+        except Exception as exc:       # column missing until migration_007 has been run
+            log.warning("Old sessions of %s not ended (%s). Run migration_007.", table, type(exc).__name__)
+
 def get_company(employer_id):
     company = _one("companies", employer_id=employer_id)
     if not company: return None

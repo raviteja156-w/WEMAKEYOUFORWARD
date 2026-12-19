@@ -112,6 +112,7 @@ SENSITIVE = {
     "seeker_profiles": {"pk": "seeker_id", "text": ["phone", "linkedin", "portfolio"], "json": ["education", "experience"]},
     "seeker_resumes": {"pk": "seeker_id", "text": ["summary"], "json": []},
     "applications": {"pk": "id", "text": ["cover_note"], "json": []},
+    "seeker_cvs": {"pk": "seeker_id", "text": ["file_name"], "json": []},
     "companies": {"pk": "employer_id", "text": ["abn", "contact_first", "contact_last", "phone"], "json": []},
 }
 

@@ -31,12 +31,10 @@ Quick start for a demo account matching the design mockup (2 jobs, 44 applicatio
 flask --app app seed-demo      # prints demo@northlane.com.au + a password
 ```
 
-Environment variables (all optional locally, see `render.yaml`):
-`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SECRET_KEY`, `SESSION_COOKIE_SECURE=1` (https), `GOOGLE_CLIENT_ID`,
-`GOOGLE_CLIENT_SECRET` (Google redirect URI: `https://<your-domain>/employer/google/callback`),
-`SMTP_HOST/PORT/USER/PASSWORD`, `MAIL_FROM`. Without SMTP, reset links are written to the server log.
+Environment variables: copy `.env.example`; every setting is explained in [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md).
 
-Run the tests: `python -m unittest discover -s tests -v`
+Run the tests (no keys or database needed, they use an offline copy): `pip install -r requirements-dev.txt`, then
+`python -m pytest tests`
 
 Still demo-only: jobs/applicants listings, admin metrics and checkout data are in memory; they reset on server restart. Supabase persists account/profile/application data. Menu items *Account settings, Payable invoices, Invoice history, Logos and brands,
 Contact us* show "coming soon".
@@ -106,7 +104,14 @@ nexora/
 ├── matching.py             Job Matching Engine (pure functions)
 ├── auth_common.py          Shared CSRF / rate-limit / reset-token / Google helpers
 ├── db.py, validators.py    SQLite layer; ABN/phone/password/email validation
-├── tests/                  Automated tests
+├── cv_files.py             CV checks and private storage (Supabase Storage)
+├── login_throttle.py       Login lockout shared by all servers
+├── client_ip.py            Real visitor address behind Cloudflare and Azure
+├── runtime_config.py       Refuses an unsafe production start
+├── monitoring.py           Application Insights without personal data
+├── gunicorn.conf.py        Web server settings
+├── .github/workflows/      Tests, security checks, Azure deployment (off until switched on)
+├── tests/                  Automated tests (offline)
 ├── data.py                 Mock data (jobs, candidates, seeker/employer/admin state)
 ├── templates/               Jinja templates (one per screen) + base.html layout
 └── static/
@@ -150,5 +155,5 @@ The server-side Supabase client uses `SUPABASE_SERVICE_ROLE_KEY` (or a compatibl
 - Job seekers can register and log in with Supabase Auth email/password. If email confirmation is enabled, confirm the email before logging in.
 - Employer self-registration is intentionally disabled. Visiting `/employer/register` redirects to employer login with a message to contact the JOBFLEX administrator.
 - To enable an employer, create/invite the user in Supabase Dashboard -> Authentication -> Users, then insert a matching email into `public.employers` using the SQL notes at the end of `supabase/schema.sql`. The login is accepted only if both Supabase Auth succeeds and the email has an employer row.
-- Password-reset requests are sent through Supabase Auth. Configure `SUPABASE_PASSWORD_RESET_REDIRECT_URL` to a URL allowed in Supabase Authentication URL Configuration and implement/configure the corresponding recovery page for production.
+- Password-reset requests are sent through Supabase Auth. The email link opens `/seeker/reset` or `/employer/reset`; add both addresses to Supabase -> Authentication -> URL Configuration -> Redirect URLs.
 - Set `SUPABASE_URL`, `SUPABASE_ANON_KEY` (or publishable key supported by your installed Supabase client), and the server-only `SUPABASE_SERVICE_ROLE_KEY` in `.env`. Never expose the service-role/secret key to the browser.

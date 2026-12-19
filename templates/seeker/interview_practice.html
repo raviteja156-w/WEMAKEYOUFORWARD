@@ -270,6 +270,8 @@
 <script>
   let planData = JSON.parse(document.getElementById('nx-plan-data').textContent || '{}');
   let activeIndex = 0;
+  // The plan is written by AI from text the user pasted: escape it before building HTML.
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
   function renderActiveDay(idx) {
     if (!planData || !planData.days || !planData.days[idx]) return;
@@ -288,9 +290,9 @@
     // Render Handwritten Note
     const paper = document.getElementById('handwritten-paper');
     paper.innerHTML = `
-      <div class="hd">Day ${day.day} · ${day.title}</div>
-      <div class="ln"><span class="stp">Focus:</span> ${day.focus_area} · ${day.questions_count} Questions</div>
-      <div class="ln">${day.handwritten_note}</div>
+      <div class="hd">Day ${esc(day.day)} · ${esc(day.title)}</div>
+      <div class="ln"><span class="stp">Focus:</span> ${esc(day.focus_area)} · ${esc(day.questions_count)} Questions</div>
+      <div class="ln">${esc(day.handwritten_note)}</div>
       <div class="ln"><span class="ans">Key Takeaway:</span> Be prepared to justify time/space trade-offs with concrete metrics.</div>
     `;
 
@@ -301,8 +303,8 @@
       const card = document.createElement('div');
       card.className = 'p-3 rounded-xl bg-white/5 border border-white/10 text-xs';
       card.innerHTML = `
-        <p class="font-bold text-cyan-200">Q${i+1}: ${item.q}</p>
-        <p class="text-cream/70 mt-1 leading-relaxed"><strong class="text-emerald-300">Coach Tip:</strong> ${item.a}</p>
+        <p class="font-bold text-cyan-200">Q${i+1}: ${esc(item.q)}</p>
+        <p class="text-cream/70 mt-1 leading-relaxed"><strong class="text-emerald-300">Coach Tip:</strong> ${esc(item.a)}</p>
       `;
       qaBox.appendChild(card);
     });
@@ -314,17 +316,19 @@
       const qDiv = document.createElement('div');
       qDiv.className = 'p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-2.5';
       qDiv.innerHTML = `
-        <p class="font-bold text-white">Q${qIdx+1}: ${qItem.question}</p>
+        <p class="font-bold text-white">Q${qIdx+1}: ${esc(qItem.question)}</p>
         <div class="space-y-1.5" id="opt-group-${qIdx}">
           ${(qItem.options || []).map((opt, optIdx) => `
-            <button type="button" class="w-full text-left p-2 rounded-lg bg-[#060D24] hover:bg-white/10 border border-white/10 text-cream/80 transition-colors flex items-center justify-between" onclick="checkQuizAnswer(${qIdx}, ${optIdx}, ${qItem.correct_index}, '${qItem.explanation.replace(/'/g, "\\'")}')">
-              <span>${opt}</span>
+            <button type="button" class="w-full text-left p-2 rounded-lg bg-[#060D24] hover:bg-white/10 border border-white/10 text-cream/80 transition-colors flex items-center justify-between" data-option="${optIdx}">
+              <span>${esc(opt)}</span>
               <span id="badge-${qIdx}-${optIdx}"></span>
             </button>
           `).join('')}
         </div>
         <div id="expl-${qIdx}" class="hidden p-2 rounded-lg bg-emerald-500/10 border border-emerald-400/30 text-[11px] text-emerald-200"></div>
       `;
+      qDiv.querySelectorAll('[data-option]').forEach((btn) => btn.addEventListener('click', () =>
+        checkQuizAnswer(qIdx, Number(btn.dataset.option), Number(qItem.correct_index), qItem.explanation || '')));
       quizBox.appendChild(qDiv);
     });
 
@@ -417,9 +421,9 @@
         btn.className = `day-tab shrink-0 px-4 py-3 rounded-2xl bg-[#0B1438]/80 border border-white/10 hover:border-cyan-400/50 text-left transition-all min-w-[140px] ${i === 0 ? 'active' : ''}`;
         btn.dataset.dayIndex = i;
         btn.innerHTML = `
-          <p class="text-[10px] font-bold uppercase tracking-wider text-cyan-400">Day ${d.day}</p>
-          <p class="text-xs font-bold text-white truncate mt-0.5">${d.focus_area}</p>
-          <p class="text-[10px] text-cream/50 mt-1">${d.questions_count} Questions</p>
+          <p class="text-[10px] font-bold uppercase tracking-wider text-cyan-400">Day ${esc(d.day)}</p>
+          <p class="text-xs font-bold text-white truncate mt-0.5">${esc(d.focus_area)}</p>
+          <p class="text-[10px] text-cream/50 mt-1">${esc(d.questions_count)} Questions</p>
         `;
         btn.addEventListener('click', () => renderActiveDay(i));
         tabsCont.appendChild(btn);

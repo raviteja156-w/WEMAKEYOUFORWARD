@@ -1,0 +1,6 @@
+# Everything needed to run the tests and checks (GitHub Actions and developers). Not installed on the server.
+-r requirements.txt
+pytest>=8,<10
+ruff>=0.14
+bandit>=1.9
+pip-audit>=2.9
