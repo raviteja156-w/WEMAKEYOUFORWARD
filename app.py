@@ -1,14 +1,17 @@
 import click
+import hashlib
 import os
+import re
 import secrets
 import time
-from collections import Counter
+import unicodedata
 from datetime import date, timedelta
 
 from dotenv import load_dotenv
 load_dotenv()
 
-from flask import Flask, abort, render_template, session, jsonify, request, redirect, url_for, send_file, flash
+from flask import Flask, Response, abort, render_template, session, jsonify, request, redirect, url_for, send_file, flash
+from markupsafe import escape
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import data
@@ -103,6 +106,9 @@ def current_role():
     return role
 
 
+SUPPORT_EMAIL = "support@jobflex.com.au"
+
+
 @app.context_processor
 def inject_globals():
     employer = current_employer()
@@ -126,6 +132,7 @@ def inject_globals():
         "currency_label": payments.currency_label(),
         "job_price": data.JOB_POST_PRICE,
         "max_bulk_jobs": data.MAX_BULK_JOBS,
+        "support_email": SUPPORT_EMAIL,
         "demo_enabled": auth_common.demo_enabled(),
     }
 
@@ -265,6 +272,7 @@ def index():
         categories.setdefault(j["industry"], 0)
         categories[j["industry"]] += 1
     return render_template("index.html", featured_jobs=featured_jobs, categories=categories,
+                            live_count=len(live), hiring_count=len({_slug(j["company"]) for j in live}),
                             salary_label=data.salary_label)
 
 
@@ -285,36 +293,91 @@ def jobs():
     )
 
 
-TOP_COMPANIES = [
-    {"slug": "northlane-digital", "name": "Northlane Digital", "initials": "ND", "color": "#5D4FE0",
-     "industry": "Technology", "location": "Melbourne, VIC", "employees": "250-500",
-     "about": "A product engineering studio building web and mobile platforms for brands worldwide."},
-    {"slug": "harbourfield-health", "name": "Harbourfield Health", "initials": "HH", "color": "#2DD9B8",
-     "industry": "Healthcare", "location": "Brisbane, QLD", "employees": "1,000+",
-     "about": "A leading healthcare network delivering compassionate, community-focused patient care."},
-    {"slug": "ferro-cole-construction", "name": "Ferro & Cole Construction", "initials": "FC", "color": "#0B1230",
-     "industry": "Construction", "location": "Perth, WA", "employees": "500-1,000",
-     "about": "Commercial and civil construction specialists delivering landmark projects across the region."},
-    {"slug": "bright-retail-co", "name": "Bright Retail Co.", "initials": "BR", "color": "#E0975D",
-     "industry": "Retail", "location": "Adelaide, SA", "employees": "100-250",
-     "about": "A fast-growing retail group with stores and online experiences across the region."},
-]
+def _slug(name):
+    """Company name -> web address part. Names without Latin letters get a short stable code instead."""
+    text = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    return slug or "company-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]
+
+
+def hiring_companies():
+    """Companies with at least one live job, most open roles first. Built from real jobs only."""
+    found = {}
+    for j in data.live_jobs():
+        item = found.setdefault(_slug(j["company"]), {
+            "slug": _slug(j["company"]), "name": j["company"], "initials": j["company_initials"],
+            "color": j["company_color"], "industry": j["industry"], "location": j["location"], "jobs": []})
+        item["jobs"].append(j)
+    for item in found.values():
+        item["open_roles"] = len(item["jobs"])
+    return sorted(found.values(), key=lambda c: (-c["open_roles"], c["name"].lower()))
 
 
 @app.route("/companies")
 def companies():
-    open_roles = Counter(j["company"] for j in data.live_jobs())   # one pass over the job board
-    items = [{**c, "open_roles": open_roles[c["name"]]} for c in TOP_COMPANIES]
-    return render_template("companies.html", companies=items)
+    return render_template("companies.html", companies=hiring_companies())
 
 
 @app.route("/companies/<slug>")
 def company_jobs(slug):
-    company = next((c for c in TOP_COMPANIES if c["slug"] == slug), None)
+    company = next((c for c in hiring_companies() if c["slug"] == slug), None)
     if not company:
         return render_template("404.html"), 404
-    posted = [j for j in data.live_jobs() if j["company"] == company["name"]]
-    return render_template("company_jobs.html", company=company, jobs=posted, salary_label=data.salary_label)
+    return render_template("company_jobs.html", company=company, jobs=company["jobs"], salary_label=data.salary_label)
+
+
+# ------------------------------------------- legal, contact, search engines --
+@app.get("/privacy")
+def privacy():
+    return render_template("privacy.html")
+
+
+@app.get("/terms")
+def terms():
+    return render_template("terms.html")
+
+
+@app.get("/contact")
+def contact():
+    return render_template("contact.html")
+
+
+def search_indexing():
+    """Google may list the site only after launch, when SEARCH_INDEXING=1 is set. Until then it is a test site."""
+    return os.environ.get("SEARCH_INDEXING", "").strip() == "1"
+
+
+@app.get("/robots.txt")
+def robots_txt():
+    # Never name the private admin address here: this file is public.
+    if search_indexing():
+        lines = ["User-agent: *", "Disallow: /api/", "Disallow: /dashboard/", "Disallow: /checkout",
+                 "Allow: /", f"Sitemap: {_public_base()}/sitemap.xml"]
+    else:
+        lines = ["User-agent: *", "Disallow: /"]
+    return Response("\n".join(lines) + "\n", mimetype="text/plain")
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml():
+    paths = [url_for(n) for n in ("index", "jobs", "companies", "contact", "privacy", "terms")]
+    live = data.live_jobs()
+    paths += [url_for("company_jobs", slug=s) for s in sorted({_slug(j["company"]) for j in live})]
+    paths += [url_for("job_details", job_id=j["id"]) for j in live]
+    base = _public_base()
+    urls = "".join(f"<url><loc>{escape(base + p)}</loc></url>" for p in paths[:50000])
+    return Response('<?xml version="1.0" encoding="UTF-8"?>'
+                    f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
+                    mimetype="application/xml")
+
+
+def _public_base():
+    return (os.environ.get("PUBLIC_BASE_URL") or request.host_url).strip().rstrip("/")
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return app.send_static_file("images/favicon.ico")
 
 
 @app.route("/jobs/<int:job_id>")

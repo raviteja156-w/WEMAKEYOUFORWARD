@@ -316,7 +316,7 @@ tailwind.config = {
           <a role="menuitem" href="{{ url_for('pricing') }}"><i data-lucide="gem" class="w-4 h-4"></i>Pricing</a>
           <button type="button" role="menuitem" onclick="comingSoon('Account settings')"><i data-lucide="settings" class="w-4 h-4"></i>Account settings</button>
           <button type="button" role="menuitem" onclick="comingSoon('Invoice history')"><i data-lucide="receipt" class="w-4 h-4"></i>Invoice history</button>
-          <button type="button" role="menuitem" onclick="comingSoon('Contact us')"><i data-lucide="life-buoy" class="w-4 h-4"></i>Contact us</button>
+          <a role="menuitem" href="{{ url_for('contact') }}"><i data-lucide="life-buoy" class="w-4 h-4"></i>Contact us</a>
           <form method="post" action="{{ url_for('employer.logout') }}" class="border-t border-white/10 mt-1 pt-1">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" role="menuitem" class="!text-rose"><i data-lucide="log-out" class="w-4 h-4"></i>Log out</button>
@@ -431,12 +431,13 @@ tailwind.config = {
     <div>
       <p class="text-xs font-semibold text-cream/35 mb-3 uppercase tracking-wide">Company</p>
       <ul class="space-y-2 text-sm text-cream/60">
-        <li><span class="cursor-default">About</span></li>
-        <li><span class="cursor-default">Contact</span></li>
+        <li><a href="{{ url_for('contact') }}" class="hover:text-mint transition-colors">Contact</a></li>
+        <li><a href="{{ url_for('privacy') }}" class="hover:text-mint transition-colors">Privacy Policy</a></li>
+        <li><a href="{{ url_for('terms') }}" class="hover:text-mint transition-colors">Terms of Service</a></li>
       </ul>
     </div>
   </div>
-  <div class="border-t border-white/10 py-5 text-center text-xs text-cream/35">© 2026 JOBFLEX PTY LTD (ACN 704 224 877). Client demonstration build — not for production use.</div>
+  <div class="border-t border-white/10 py-5 text-center text-xs text-cream/35">© 2026 JOBFLEX PTY LTD (ACN 704 224 877). All rights reserved.</div>
 </footer>
 {% endif %}
 {% endblock %}

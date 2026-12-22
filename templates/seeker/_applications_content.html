@@ -98,12 +98,12 @@
 
       <aside class="nx-apps-insights" aria-label="Application insights">
         <section class="nx-apps-panel nx-progress-panel">
-          <div class="nx-apps-panel-heading"><h2>Application Progress</h2><select aria-label="Application progress period" data-progress-range><option>Last 3 months</option><option>Last 6 months</option><option>This year</option></select></div>
+          <div class="nx-apps-panel-heading"><h2>Application Progress</h2><small>By month applied</small></div>
           <div class="nx-apps-chart">
             <div class="nx-chart-plot" aria-label="Monthly application progress chart">
-              <div class="nx-chart-month"><div class="nx-chart-bars"><i class="bar-applied" style="height:50%"></i><i class="bar-interview" style="height:22%"></i><i class="bar-offer" style="height:13%"></i></div><span>Aug</span></div>
-              <div class="nx-chart-month"><div class="nx-chart-bars"><i class="bar-applied" style="height:88%"></i><i class="bar-interview" style="height:36%"></i><i class="bar-offer" style="height:22%"></i></div><span>Sep</span></div>
-              <div class="nx-chart-month"><div class="nx-chart-bars"><i class="bar-applied" style="height:55%"></i><i class="bar-interview" style="height:65%"></i><i class="bar-offer" style="height:26%"></i></div><span>Oct</span></div>
+              {% for m in progress_months|default([]) %}
+              <div class="nx-chart-month"><div class="nx-chart-bars"><i class="bar-applied" style="height:{{ m.applied_pct }}%" title="Applied: {{ m.applied }}"></i><i class="bar-interview" style="height:{{ m.interview_pct }}%" title="Interviews: {{ m.interviews }}"></i></div><span>{{ m.label }}</span></div>
+              {% endfor %}
             </div>
             <div class="nx-chart-legend"><span><i class="legend-applied"></i>Applied <b>{{ 18 if preview else metric_total }}</b></span><span><i class="legend-interviews"></i>Interviews <b>{{ 8 if preview else metric_interviews }}</b></span><span><i class="legend-offers"></i>Offers <b>{{ 2 if preview else metric_offers }}</b></span><span><i class="legend-rejected"></i>Not Selected <b>{{ 10 if preview else metric_rejected }}</b></span></div>
           </div>
