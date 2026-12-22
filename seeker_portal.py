@@ -2,6 +2,7 @@
 Job-seeker portal: dashboard data, My Profile, My Applications, Resume Builder,
 Job Matches, Upgrade Plan, and the JSON APIs behind Save / Apply.
 """
+import calendar
 import os
 import re
 from datetime import date
@@ -48,6 +49,23 @@ def portal_context():
         "matches": visible, "locked_count": locked, "total_matches": len(ranked),
         "is_premium": row.get("plan", "free") == "premium",
     }
+
+
+def _progress_months(apps, today=None, months=3):
+    """Real monthly figures for the progress chart: jobs applied for in each month, and how many reached interview."""
+    today = today or date.today()
+    index = today.year * 12 + today.month - 1
+    out = []
+    for i in range(index - months + 1, index + 1):
+        year, month = divmod(i, 12)
+        rows = [a for a in apps if str(a.get("applied_at") or "").startswith(f"{year:04d}-{month + 1:02d}")]
+        out.append({"label": calendar.month_abbr[month + 1], "applied": len(rows),
+                    "interviews": sum(1 for a in rows if a["status"] == "Interview")})
+    top = max((m["applied"] for m in out), default=0) or 1
+    for m in out:
+        m["applied_pct"] = round(100 * m["applied"] / top)
+        m["interview_pct"] = round(100 * m["interviews"] / top)
+    return out
 
 
 def _applications_view(seeker_id):
@@ -252,7 +270,7 @@ def applications():
     shown = [a for a in apps if a["status"] == active] if active in store.APPLICATION_STATUSES else apps
     return render_template("seeker/applications.html", apps=shown, total=len(apps), counts=counts,
                            active=active if active in store.APPLICATION_STATUSES else None,
-                           statuses=store.APPLICATION_STATUSES)
+                           statuses=store.APPLICATION_STATUSES, progress_months=_progress_months(apps))
 
 
 # ------------------------------------------------------ Resume Builder --
