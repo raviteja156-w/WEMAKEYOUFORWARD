@@ -952,7 +952,7 @@ def admin_emergency_reset_command(email):
                    "the authenticator secret and recovery codes will be removed.")
         if click.prompt("Type RESET to continue") != "RESET":
             raise click.ClickException("Cancelled.")
-        target, token = admin_auth.reset_enrollment(target["id"], "cli-emergency", hours=1)
+        target, token = admin_auth.reset_enrollment(target["id"], "cli-emergency", seconds=3600)
         admin_auth.audit("emergency-reset", email="cli-emergency", target=target["email"])
         admin_auth.notify(target, "Emergency reset of your JOBFLEX admin sign-in",
                           "Your passkeys and authenticator app were reset from the server console.")

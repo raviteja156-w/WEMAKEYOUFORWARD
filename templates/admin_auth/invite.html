@@ -1,0 +1,19 @@
+{% extends "admin_auth/_layout.html" %}
+{% block page_title %}Admin access{% endblock %}
+{% block admin_body %}
+<div class="card p-8 md:p-10 shadow-xl" id="jf-admin-invite">
+  <div class="text-center mb-6">
+    <span class="icon-badge icon-badge-indigo w-12 h-12 mx-auto mb-3"><i data-lucide="shield-check" class="w-6 h-6"></i></span>
+    <h1 class="font-display text-2xl font-bold text-navy">JOBFLEX admin access</h1>
+    <p class="text-sm text-ink/60 mt-2">This link works once, in this browser only. Continue only on your own device.</p>
+  </div>
+  <ol class="text-sm text-ink/70 space-y-1 mb-6 list-decimal list-inside">
+    <li>Create a passkey (fingerprint, face or device PIN)</li>
+    <li>Scan a QR code with Google or Microsoft Authenticator</li>
+    <li>Enter the 6-digit code and save your recovery codes</li>
+  </ol>
+  <p id="jf-invite-msg" class="mb-4" hidden role="alert"></p>
+  <button type="button" id="jf-invite-open" class="btn btn-primary w-full py-3">Continue</button>
+  <p class="text-xs text-ink/60 mt-4 text-center">After you continue, you have 30 minutes to finish.</p>
+</div>
+{% endblock %}

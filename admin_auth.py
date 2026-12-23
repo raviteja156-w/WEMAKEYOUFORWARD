@@ -63,14 +63,14 @@ TOTP_DIGITS = 6
 RECOVERY_CODE_COUNT = 10
 
 
-def invite_hours():
-    try:
-        return max(1, min(168, int(os.environ.get("ADMIN_INVITE_HOURS", "48"))))
-    except ValueError:
-        return 48
+# Two main admins at most. Everyone else is a guest: they enter through a link made by a main admin, for a chosen time.
+MAX_SUPER_ADMINS = 2
+LINK_TIMES = {"5m": ("5 minutes", 5 * 60), "1d": ("1 day", 24 * 3600), "permanent": ("no time limit", None)}
+ACCESS_TIMES = {"12h": ("12 hours", 12 * 3600), "24h": ("24 hours", 24 * 3600),
+                "permanent": ("until a main admin ends it", None)}
+PERMANENT_IDLE = 7 * 24 * 3600      # "permanent" sign-in ends after 7 days without any use
 
-
-ROLES = {"super_admin": "Super Admin", "admin": "Administrator"}
+ROLES = {"super_admin": "Main admin", "admin": "Guest admin"}
 PERMISSIONS = {
     "dashboard.view": "View the admin dashboard",
     "jobs.moderate": "Approve, reject, suspend jobs and resolve reports",
@@ -80,9 +80,10 @@ PERMISSIONS = {
     "payments.view": "View revenue and payment figures",
     "settings.manage": "Change platform settings",
     "audit.view": "View the admin audit log",
-    "admins.manage": "Invite and manage normal administrators (never Super Admins)",
+    "admins.manage": "Create access links and manage administrators (main admins only)",
 }
 DEFAULT_ADMIN_PERMISSIONS = ["dashboard.view"]
+MAIN_ADMIN_ONLY = {"admins.manage"}  # never granted to a guest: a timed guest could otherwise extend their own access
 
 
 class AdminError(Exception):
@@ -314,7 +315,7 @@ def update_admin(admin_id, mutate, attempts=4):
     raise AdminError("The record changed at the same time. Please try again.", 409)
 
 
-def create_admin(email, name, role, permissions, status, created_by):
+def create_admin(email, name, role, permissions, status, created_by, access=None):
     email = normalise_email(email)
     name = " ".join((name or "").split())[:80]
     if not name:
@@ -331,7 +332,8 @@ def create_admin(email, name, role, permissions, status, created_by):
     admin = {"id": admin_id, "email": email, "name": name, "role": role, "permissions": perms, "status": status,
              "created_at": now_ts(), "created_by": created_by, "epoch": 0, "totp_enc": None,
              "totp_pending_enc": None, "totp_last_counter": -1, "recovery": [], "fail_times": [],
-             "locked_until": 0, "last_login_at": None, "activated_at": None, "invite_id": None}
+             "locked_until": 0, "last_login_at": None, "activated_at": None, "invite_id": None,
+             "access": None if role == "super_admin" else (access or "12h"), "access_until": None}
     try:
         admin["_etag"] = st.insert("Admins", "admin", admin_id, admin)
     except StoreError:
@@ -351,7 +353,7 @@ def delete_admin_completely(admin):
 
 
 def clean_permissions(perms):
-    return sorted({p for p in (perms or []) if p in PERMISSIONS} | set(DEFAULT_ADMIN_PERMISSIONS))
+    return sorted(({p for p in (perms or []) if p in PERMISSIONS} - MAIN_ADMIN_ONLY) | set(DEFAULT_ADMIN_PERMISSIONS))
 
 
 def effective_permissions(admin):
@@ -359,7 +361,64 @@ def effective_permissions(admin):
         return set()
     if admin.get("role") == "super_admin":
         return set(PERMISSIONS)
-    return set(admin.get("permissions") or []) & set(PERMISSIONS)
+    return (set(admin.get("permissions") or []) & set(PERMISSIONS)) - MAIN_ADMIN_ONLY
+
+
+def access_mode(admin):
+    """None for a main admin, otherwise '12h' / '24h' / 'permanent'."""
+    if admin.get("role") == "super_admin":
+        return None
+    mode = admin.get("access")
+    return mode if mode in ACCESS_TIMES else "permanent"
+
+
+def start_access(admin, mode=None):
+    """Start (or restart) a guest's access clock now."""
+    mode = mode or access_mode(admin)
+    admin["access"] = mode
+    seconds = ACCESS_TIMES[mode][1] if mode else None
+    admin["access_until"] = now_ts() + seconds if seconds else None
+
+
+def access_ended(admin):
+    """True when a guest's time is over: every session stops and signing in again is refused."""
+    mode = access_mode(admin)
+    if mode is None or ACCESS_TIMES[mode][1] is None:
+        return False
+    return now_ts() >= int(admin.get("access_until") or 0)       # no end time recorded -> closed
+
+
+def session_live(rec, admin):
+    """The one rule that decides whether a stored session still counts."""
+    if not admin or admin.get("status") != "active" or int(admin.get("epoch") or 0) != rec.get("epoch"):
+        return False
+    if access_ended(admin):
+        return False
+    now, idle = now_ts(), now_ts() - int(rec.get("seen") or 0)
+    mode = access_mode(admin)
+    if mode is None:                                              # main admin: short, strict sessions
+        return now < int(rec.get("abs_exp") or 0) and idle <= IDLE_TIMEOUT
+    return ACCESS_TIMES[mode][1] is not None or idle <= PERMANENT_IDLE
+
+
+def main_admins():
+    return [a for a in list_admins() if a.get("role") == "super_admin" and a.get("status") != "setup_pending"]
+
+
+def check_main_admin_slot():
+    if len(main_admins()) >= MAX_SUPER_ADMINS:
+        raise AdminError(f"There can only be {MAX_SUPER_ADMINS} main admins. Remove one first.", 409)
+
+
+def session_counts(admins):
+    """{admin_id: number of live sessions}. Also clears out sessions that are over."""
+    by_id, counts = {a["id"]: a for a in admins}, {}
+    for rec in store().list("Sessions", "s"):
+        if session_live(rec, by_id.get(rec.get("admin_id"))):
+            counts[rec["admin_id"]] = counts.get(rec["admin_id"], 0) + 1
+        elif rec.get("admin_id") in by_id:
+            store().delete("Sessions", "s", rec["_rk"])
+    return counts
 
 
 def active_super_admins(exclude=None):
@@ -375,6 +434,10 @@ def public_admin(admin, with_credentials=False):
     out["role_label"] = ROLES.get(admin.get("role"), admin.get("role"))
     out["locked"] = int(admin.get("locked_until") or 0) > now_ts()
     out["recovery_left"] = sum(1 for r in admin.get("recovery") or [] if not r.get("used_at"))
+    mode = access_mode(admin)
+    out["access"], out["access_label"] = mode, ACCESS_TIMES[mode][0] if mode else ""
+    out["access_until"] = admin.get("access_until")
+    out["access_ended"] = admin.get("status") == "active" and access_ended(admin)
     if with_credentials:
         out["credentials"] = [public_credential(c) for c in list_credentials(admin["id"])]
     return out
@@ -736,8 +799,23 @@ def _ua_hash():
     return hashlib.sha256((request.headers.get("User-Agent") or "").encode()).hexdigest()[:24]
 
 
+ACCESS_OVER = "Your admin access time is over. Ask a main admin for a new link."
+
+
+def _cookie_age(admin):
+    """Main admins: the cookie dies with the browser. Guests stay signed in for the time they were given."""
+    mode = access_mode(admin)
+    if mode is None:
+        return None
+    if ACCESS_TIMES[mode][1] is None:
+        return PERMANENT_IDLE
+    return max(1, int(admin.get("access_until") or 0) - now_ts())
+
+
 def start_admin_session(admin, method):
     """New server-side session (fresh id -> no session fixation). Both factors must already be verified."""
+    if access_ended(admin):
+        raise AdminError(ACCESS_OVER, 403)
     sid = admin_crypto.token()
     now = now_ts()
     rec = {"admin_id": admin["id"], "created": now, "seen": now, "abs_exp": now + ABSOLUTE_TIMEOUT,
@@ -755,6 +833,7 @@ def start_admin_session(admin, method):
     session.permanent = False
     auth_common.csrf_token()
     g._adm_cookie = ("set", sid)
+    g._adm_cookie_age = _cookie_age(admin)
     g._adm_ctx = (rec, admin)
 
     def mutate(a):
@@ -780,12 +859,13 @@ def _load_ctx():
             now = now_ts()
             if rec:
                 admin = get_admin(rec.get("admin_id"))
-                valid = (admin and admin.get("status") == "active" and int(admin.get("epoch") or 0) == rec.get("epoch")
-                         and now < int(rec.get("abs_exp") or 0) and now - int(rec.get("seen") or 0) <= IDLE_TIMEOUT
-                         and rec.get("ua") == _ua_hash())
-                if valid:
+                if session_live(rec, admin) and rec.get("ua") == _ua_hash():
+                    if "demo_role" not in session:                # guest came back after closing the browser
+                        session["demo_role"] = "admin"
                     if now - int(rec.get("seen") or 0) > 60:
                         rec["seen"] = now
+                        if access_mode(admin):
+                            g._adm_cookie, g._adm_cookie_age = ("set", sid), _cookie_age(admin)
                         try:
                             rec["_etag"] = st.replace("Sessions", "s", rid, rec, rec["_etag"])
                         except StoreError:
@@ -865,23 +945,41 @@ def apply_cookie(response):
         return response
     kind, value = action
     if kind == "set":
-        response.set_cookie(cookie_name(), value, httponly=True, secure=_secure(), samesite="Strict", path="/")
+        response.set_cookie(cookie_name(), value, httponly=True, secure=_secure(), samesite="Strict", path="/",
+                            max_age=g.get("_adm_cookie_age"))
     else:
         response.delete_cookie(cookie_name(), path="/", secure=_secure(), samesite="Strict", httponly=True)
     return response
 
 
 # ------------------------------------------------------------------------------------- invitations --
-def create_invite(admin, created_by, hours=None):
-    """Returns the one-time token (only its hash is stored). Replaces any earlier invitation for this admin."""
+def create_invite(admin, created_by, seconds=5 * 60):
+    """Returns the one-time token (only its hash is stored). Replaces any earlier link for this admin.
+    seconds=None: the link has no time limit, but it still works for one person, once."""
     tok = admin_crypto.token()
     tid = admin_crypto.token_id(tok)
     if admin.get("invite_id"):
         store().delete("Invites", "i", admin["invite_id"])
     store().insert("Invites", "i", tid, {"admin_id": admin["id"], "created": now_ts(), "created_by": created_by,
-                                         "expires": now_ts() + int((hours or invite_hours()) * 3600), "claim": None})
+                                         "expires": now_ts() + int(seconds) if seconds else None, "claim": None})
     admin["invite_id"] = tid
     return tok
+
+
+def invite_live(rec):
+    """Unopened: until the link's own time limit. Opened in time: that browser has 30 minutes to finish its 2FA setup."""
+    if rec.get("claim"):
+        return now_ts() < int(rec.get("enroll_until") or 0)
+    if "expires" not in rec:
+        return False
+    return rec["expires"] is None or now_ts() < int(rec["expires"])
+
+
+def cancel_invite(admin):
+    """The link, and any 2FA setup already started from it, stops working at once."""
+    if admin.get("invite_id"):
+        store().delete("Invites", "i", admin["invite_id"])
+    admin["invite_id"] = None
 
 
 def get_invite_by_token(tok):
@@ -890,7 +988,7 @@ def get_invite_by_token(tok):
     rec = store().get("Invites", "i", admin_crypto.token_id(tok))
     if not rec:
         return None, None
-    if int(rec.get("expires") or 0) < now_ts():
+    if not invite_live(rec):
         return rec, None
     admin = get_admin(rec.get("admin_id"))
     if not admin or admin.get("status") != "invited" or admin.get("invite_id") != rec["_rk"]:
@@ -900,10 +998,12 @@ def get_invite_by_token(tok):
 
 def invite_url(tok):
     base = (os.environ.get("PUBLIC_BASE_URL") or request.host_url).rstrip("/")
-    return f"{base}/{url_path()}/invite/{tok}"
+    # After '#': browsers never send that part to a server, so the token stays out of access logs, and a chat app
+    # that opens links to make a preview cannot use the invitation up.
+    return f"{base}/{url_path()}/invite#{tok}"
 
 
-def reset_enrollment(admin_id, actor_label, hours=None):
+def reset_enrollment(admin_id, actor_label, seconds=5 * 60, access=None):
     """Removes every passkey, the TOTP secret and recovery codes; the admin must re-enroll from a new invitation.
     Returns (admin, invite_token). A deactivated admin must be re-activated first (a reset never re-enables)."""
     current = get_admin(admin_id)
@@ -915,8 +1015,10 @@ def reset_enrollment(admin_id, actor_label, hours=None):
 
     def mutate(a):
         a.update(status="invited", totp_enc=None, totp_pending_enc=None, totp_last_counter=-1, recovery=[],
-                 fail_times=[], locked_until=0, epoch=int(a.get("epoch") or 0) + 1)
-        holder["token"] = create_invite(a, actor_label, hours)
+                 fail_times=[], locked_until=0, epoch=int(a.get("epoch") or 0) + 1, access_until=None)
+        if access and a.get("role") != "super_admin":
+            a["access"] = access
+        holder["token"] = create_invite(a, actor_label, seconds)
     admin = update_admin(admin_id, mutate)
     return admin, holder["token"]
 
