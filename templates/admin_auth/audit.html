@@ -8,7 +8,7 @@
     <h2 class="font-display font-semibold text-lg text-navy">Admin audit log</h2>
     <span class="text-xs text-ink/50">last 3 months · newest first · {{ events|length }} shown</span>
     <form method="get" class="ml-auto">
-      <select name="action" onchange="this.form.submit()" class="text-xs border border-grey-line rounded-lg px-2 py-1.5 bg-white">
+      <select name="action" data-submit-on-change class="text-xs border border-grey-line rounded-lg px-2 py-1.5 bg-white">
         <option value="">All actions</option>
         {% for a in actions %}<option value="{{ a }}" {{ 'selected' if a == action }}>{{ a }}</option>{% endfor %}
       </select>

@@ -70,9 +70,7 @@
   var btn = document.getElementById('btn-delete-employer');
   if (!btn) return;
   btn.addEventListener('click', async function () {
-    var typed = prompt('This permanently deletes your company, all job listings and all applications.
-
-Type DELETE to confirm.');
+    var typed = prompt('This permanently deletes your company, all job listings and all applications.\n\nType DELETE to confirm.');
     if (typed !== 'DELETE') return;
     btn.disabled = true;
     try {

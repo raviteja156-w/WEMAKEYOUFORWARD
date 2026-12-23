@@ -89,6 +89,28 @@ function closeMobileNav() {
 }
 document.getElementById('mobile-nav-btn')?.addEventListener('click', openMobileNav);
 
+// ---------------------------------------------------------------- Shared layout actions
+// The layout has no onclick="..." attributes: the admin pages' security policy blocks inline code (see security.py).
+const UI_ACTIONS = {
+  'close-nav': () => closeMobileNav(),
+  'user-menu': () => toggleUserMenu(),
+  'demo-menu': () => toggleDemoMenu(),
+  'notifications': () => showToast('You\'re all caught up — no new notifications.', { icon: 'bell' }),
+  'tour': () => window.startWebsiteTour(),
+};
+document.querySelectorAll('[data-ui-action]').forEach((el) => {
+  el.addEventListener('click', () => UI_ACTIONS[el.dataset.uiAction]?.());
+});
+document.querySelectorAll('[data-coming-soon]').forEach((el) => {
+  el.addEventListener('click', (e) => { e.preventDefault(); comingSoon(el.dataset.comingSoon); });
+});
+document.querySelectorAll('[data-demo-role]').forEach((el) => {
+  el.addEventListener('click', () => setDemoRole(el.dataset.demoRole));
+});
+document.querySelectorAll('[data-select-on-click]').forEach((el) => el.addEventListener('click', () => el.select()));
+document.querySelectorAll('[data-submit-on-change]').forEach((el) => el.addEventListener('change', () => el.form.submit()));
+document.querySelectorAll('form[data-no-submit]').forEach((el) => el.addEventListener('submit', (e) => e.preventDefault()));
+
 // ---------------------------------------------------------------- Modal / Drawer helpers
 function openModal(id) {
   document.getElementById(id + '-overlay')?.classList.add('open');
