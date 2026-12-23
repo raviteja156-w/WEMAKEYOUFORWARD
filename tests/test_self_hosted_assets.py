@@ -62,3 +62,10 @@ def test_admin_templates_have_no_inline_code(path):
     assert not re.findall(r"\son[a-z]+\s*=\s*[\"']|javascript:", text)
     for tag in re.findall(r"<script(?![^>]*\ssrc=)([^>]*)>", text):
         assert "csp_nonce()" in tag or "application/json" in tag
+
+
+def test_authenticator_qr_code_stays_on_white():
+    """The dark theme repaints .bg-white dark blue, which made the black QR code nearly invisible."""
+    text = (TEMPLATES / "admin_auth" / "enroll.html").read_text(encoding="utf-8")
+    tag = re.search(r'<img src="{{ qr }}"[^>]*>', text).group(0)
+    assert "background:#fff !important" in tag
