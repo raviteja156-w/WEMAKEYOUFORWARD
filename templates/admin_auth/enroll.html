@@ -39,7 +39,8 @@
   {% else %}
     <div id="jf-qr-block">
       <p class="text-sm text-ink/70 mb-4">Scan this QR code with Google Authenticator, Microsoft Authenticator or another TOTP app.</p>
-      <img src="{{ qr }}" alt="Authenticator QR code" width="220" height="220" class="mx-auto bg-white rounded-xl p-2 mb-3">
+      <img src="{{ qr }}" alt="Authenticator QR code" width="220" height="220" class="mx-auto rounded-xl p-2 mb-3"
+           style="background:#fff !important">{# the dark theme turns bg-white dark blue, and phones need dark on white #}
       <details class="text-xs text-ink/60 mb-5">
         <summary class="cursor-pointer text-indigo">Can't scan? Enter this key manually</summary>
         <p class="font-mono text-sm text-navy break-all mt-2 select-all">{{ manual_key }}</p>
