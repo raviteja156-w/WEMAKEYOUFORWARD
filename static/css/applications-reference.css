@@ -50,7 +50,7 @@
   width: 55%;
   height: 100%;
   border-radius: 20px;
-  background-image: linear-gradient(90deg, #141B3F 0%, rgba(20, 27, 63, 0.4) 30%, transparent 100%), url('/static/images/applications-sydney-banner.jpg');
+  background-image: linear-gradient(90deg, #141B3F 0%, rgba(20, 27, 63, 0.4) 30%, transparent 100%);
   background-size: cover;
   background-position: center 52%;
   opacity: 0.85;

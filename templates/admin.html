@@ -150,10 +150,10 @@
                     <td><span class="chip {{ 'chip-mint' if s.plan == 'premium' else 'chip-grey' }}">{{ s.plan|capitalize }}</span></td>
                     <td class="text-ink/60">{{ s.created_at[:10] if s.created_at else '' }}</td>
                     <td class="text-right">
-                      <button type="button" class="btn btn-ghost btn-sm text-amber hover:bg-amber/10 !p-1.5" onclick="adminDeleteResume({{ s.id }}, '{{ s.email }}')" title="Delete stored resume / uploaded file content">
+                      <button type="button" class="btn btn-ghost btn-sm text-amber hover:bg-amber/10 !p-1.5" data-delete-resume="{{ s.id }}" data-email="{{ s.email }}" title="Delete stored resume / uploaded file content">
                         <i data-lucide="file-x" class="w-3.5 h-3.5"></i>
                       </button>
-                      <button type="button" class="btn btn-ghost btn-sm text-rose hover:bg-rose/10 !p-1.5" onclick="adminDeleteUser('seeker', {{ s.id }}, '{{ s.email }}')" title="Delete seeker account">
+                      <button type="button" class="btn btn-ghost btn-sm text-rose hover:bg-rose/10 !p-1.5" data-delete-user="{{ s.id }}" data-user-type="seeker" data-email="{{ s.email }}" title="Delete seeker account">
                         <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                       </button>
                     </td>
@@ -185,7 +185,7 @@
                     </td>
                     <td class="text-ink/60">{{ e.created_at[:10] if e.created_at else '' }}</td>
                     <td class="text-right">
-                      <button type="button" class="btn btn-ghost btn-sm text-rose hover:bg-rose/10 !p-1.5" onclick="adminDeleteUser('employer', {{ e.id }}, '{{ e.email }}')" title="Delete employer account">
+                      <button type="button" class="btn btn-ghost btn-sm text-rose hover:bg-rose/10 !p-1.5" data-delete-user="{{ e.id }}" data-user-type="employer" data-email="{{ e.email }}" title="Delete employer account">
                         <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                       </button>
                     </td>
@@ -223,7 +223,7 @@
                   <td><span class="chip chip-grey">{{ a.status }}</span></td>
                   <td class="text-ink/60">{{ a.applied }}</td>
                   <td class="text-right">
-                    <button type="button" class="btn btn-ghost btn-sm text-rose hover:bg-rose/10 !p-1.5" onclick="adminDeleteApplication({{ a.id }})" title="Delete application">
+                    <button type="button" class="btn btn-ghost btn-sm text-rose hover:bg-rose/10 !p-1.5" data-delete-application="{{ a.id }}" title="Delete application">
                       <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                     </button>
                   </td>

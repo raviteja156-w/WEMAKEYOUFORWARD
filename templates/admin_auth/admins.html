@@ -9,7 +9,7 @@
   <h2 class="font-display font-semibold text-lg text-navy mb-1">Add administrator</h2>
   <p class="text-xs text-ink/55 mb-4">Creates a single-use invitation valid for {{ invite_hours }} hours. The new administrator registers
     <strong>their own</strong> passkey and authenticator app on <strong>their own</strong> device.</p>
-  <form id="jf-invite-form" class="grid md:grid-cols-3 gap-4" onsubmit="return false">
+  <form id="jf-invite-form" class="grid md:grid-cols-3 gap-4" data-no-submit>
     <input name="name" required maxlength="80" placeholder="Full name" class="text-sm border border-grey-line rounded-xl px-3.5 py-2.5 bg-white">
     <input name="email" type="email" required maxlength="254" placeholder="Email" class="text-sm border border-grey-line rounded-xl px-3.5 py-2.5 bg-white">
     <select name="role" class="text-sm border border-grey-line rounded-xl px-3.5 py-2.5 bg-white">
@@ -27,7 +27,7 @@
   </form>
   <div id="jf-invite-result" class="mt-5 border border-indigo/30 rounded-2xl p-4" hidden>
     <label class="text-xs font-semibold uppercase tracking-wider text-ink/70">Invitation link</label>
-    <input data-invite-url readonly class="w-full font-mono text-xs border border-grey-line rounded-xl px-3 py-2 bg-white mt-1" onclick="this.select()">
+    <input data-invite-url readonly class="w-full font-mono text-xs border border-grey-line rounded-xl px-3 py-2 bg-white mt-1" data-select-on-click>
     <p data-invite-note class="text-[11px] text-ink/60 mt-2"></p>
   </div>
 </section>

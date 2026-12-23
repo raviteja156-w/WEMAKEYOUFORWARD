@@ -13,41 +13,14 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
 
-<script src="https://cdn.tailwindcss.com"></script>
-<script>
-tailwind.config = {
-  theme: {
-    extend: {
-      colors: {
-        navy: '#0B1230',
-        'navy-soft': '#141B3F',
-        'navy-elevated': '#1B234D',
-        ink: '#12142B',
-        cream: '#F8F6F1',
-        'cream-dim': '#EFEBE2',
-        indigo: { DEFAULT: '#6C5CF5', dark: '#5342D6' },
-        mint: { DEFAULT: '#2BE0BE', soft: '#E2F7F2' },
-        amber: '#FFB74A',
-        rose: '#FF6B87',
-        sky: { DEFAULT: '#3B82F6' },
-        grey: { DEFAULT: '#8B8F9E', line: '#E4E1D9' }
-      },
-      fontFamily: {
-        sans: ['Inter', 'sans-serif'],
-        display: ['Plus Jakarta Sans', 'sans-serif']
-      },
-      borderRadius: { '2xl': '18px', '3xl': '22px' }
-    }
-  }
-};
-</script>
-
 <link rel="stylesheet" href="{{ url_for('static', filename='css/custom.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/jobflex-extras.css') }}">
-<script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.js"></script>
+<script src="{{ url_for('static', filename='js/vendor/lucide-0.468.0.min.js') }}"></script>
 
 <meta name="csrf-token" content="{{ csrf_token() }}">
 {% block head %}{% endblock %}
+{# Built by tools/css (docs/FRONTEND_ASSETS.md). Keep it last: its utility classes must win over the files above. #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.css') }}">
 </head>
 
 {% set current_role = demo_role|default('guest', true) %}
@@ -64,7 +37,7 @@ tailwind.config = {
   <div class="jf-splash-bar"><i></i></div>
   <div class="jf-splash-tag">Your next career awaits</div>
 </div>
-<script>
+<script nonce="{{ csp_nonce() }}">
 (function () {
   var el = document.getElementById('jf-splash');
   var seen = false;
@@ -94,8 +67,8 @@ tailwind.config = {
   </a>
 {% endmacro %}
 
-{% macro side_link(href, icon, label, active=False, onclick=None, badge=None) %}
-  <a href="{{ href }}" {% if onclick %}{{ ('onclick="' ~ onclick ~ '; return false;"')|safe }}{% endif %}
+{% macro side_link(href, icon, label, active=False, coming_soon=None, badge=None) %}
+  <a href="{{ href }}" {% if coming_soon %}data-coming-soon="{{ coming_soon }}"{% endif %}
      class="nx-side-link{% if active %} is-active{% endif %}"{% if active %} aria-current="page"{% endif %}>
     <i data-lucide="{{ icon }}" class="w-[18px] h-[18px] shrink-0"></i>
     <span class="flex-1 truncate">{{ label }}</span>
@@ -109,13 +82,13 @@ tailwind.config = {
 {% block site_header %}
 {% if app_shell %}
 
-<div id="mobile-nav-overlay" class="nx-overlay nx-side-overlay" onclick="closeMobileNav()"></div>
+<div id="mobile-nav-overlay" class="nx-overlay nx-side-overlay" data-ui-action="close-nav"></div>
 
 <!-- ---------------- LEFT SIDEBAR ---------------- -->
 <aside id="mobile-nav-drawer" class="nx-side" aria-label="Main navigation">
   <div class="flex items-center justify-between px-2 pt-1 pb-5">
     {{ brand('side') }}
-    <button type="button" onclick="closeMobileNav()" class="lg:hidden w-9 h-9 rounded-xl inline-flex items-center justify-center text-cream/70 hover:bg-white/5" aria-label="Close menu">
+    <button type="button" data-ui-action="close-nav" class="lg:hidden w-9 h-9 rounded-xl inline-flex items-center justify-center text-cream/70 hover:bg-white/5" aria-label="Close menu">
       <i data-lucide="x" class="w-5 h-5"></i>
     </button>
   </div>
@@ -224,7 +197,7 @@ tailwind.config = {
     {{ side_link(url_for('jobs'), 'compass', 'Job Market', ep in ('jobs', 'job_details')) }}
     {{ side_link(url_for('companies'), 'building-2', 'Companies', ep in ('companies', 'company_jobs')) }}
     {{ side_link(url_for('pricing'), 'gem', 'Pricing', ep == 'pricing') }}
-    {{ side_link('#', 'receipt', 'Billing', False, "comingSoon('Billing')") }}
+    {{ side_link('#', 'receipt', 'Billing', False, 'Billing') }}
   </nav>
 
   <a href="{{ url_for('pricing') }}" class="nx-premium-card mt-5">
@@ -265,10 +238,10 @@ tailwind.config = {
   </form>
 
   <div class="flex items-center gap-2 sm:gap-2.5 ml-auto">
-    <button type="button" class="nx-icon-btn inline-flex" onclick="showToast('You\'re all caught up — no new notifications.', {icon: 'bell'})" aria-label="Notifications">
+    <button type="button" class="nx-icon-btn inline-flex" data-ui-action="notifications" aria-label="Notifications">
       <i data-lucide="bell" class="w-[18px] h-[18px]"></i>
     </button>
-    <button type="button" class="nx-icon-btn hidden sm:inline-flex" onclick="comingSoon('Messages')" aria-label="Messages">
+    <button type="button" class="nx-icon-btn hidden sm:inline-flex" data-coming-soon="Messages" aria-label="Messages">
       <i data-lucide="message-square-text" class="w-[18px] h-[18px]"></i>
     </button>
 
@@ -284,7 +257,7 @@ tailwind.config = {
         {% set who_role = 'Employer' %}
         {% set who_email = employer_user.email if employer_user else '' %}
       {% endif %}
-      <button id="user-menu-btn" type="button" onclick="toggleUserMenu()" aria-haspopup="true" aria-expanded="false" class="nx-user-chip">
+      <button id="user-menu-btn" type="button" data-ui-action="user-menu" aria-haspopup="true" aria-expanded="false" class="nx-user-chip">
         <span class="nx-avatar">{{ who_initials }}</span>
         <span class="hidden md:block text-left min-w-0">
           <span class="block text-[13px] font-semibold text-white leading-tight truncate max-w-[150px]">{{ who_name }}</span>
@@ -314,8 +287,8 @@ tailwind.config = {
           <a role="menuitem" href="{{ url_for('employer.setup') }}"><i data-lucide="building" class="w-4 h-4"></i>Company profile</a>
           <a role="menuitem" href="{{ url_for('post_job') }}"><i data-lucide="square-plus" class="w-4 h-4"></i>Post a job</a>
           <a role="menuitem" href="{{ url_for('pricing') }}"><i data-lucide="gem" class="w-4 h-4"></i>Pricing</a>
-          <button type="button" role="menuitem" onclick="comingSoon('Account settings')"><i data-lucide="settings" class="w-4 h-4"></i>Account settings</button>
-          <button type="button" role="menuitem" onclick="comingSoon('Invoice history')"><i data-lucide="receipt" class="w-4 h-4"></i>Invoice history</button>
+          <button type="button" role="menuitem" data-coming-soon="Account settings"><i data-lucide="settings" class="w-4 h-4"></i>Account settings</button>
+          <button type="button" role="menuitem" data-coming-soon="Invoice history"><i data-lucide="receipt" class="w-4 h-4"></i>Invoice history</button>
           <a role="menuitem" href="{{ url_for('contact') }}"><i data-lucide="life-buoy" class="w-4 h-4"></i>Contact us</a>
           <form method="post" action="{{ url_for('employer.logout') }}" class="border-t border-white/10 mt-1 pt-1">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -361,11 +334,11 @@ tailwind.config = {
   </div>
 </header>
 
-<div id="mobile-nav-overlay" class="nx-overlay" onclick="closeMobileNav()"></div>
+<div id="mobile-nav-overlay" class="nx-overlay" data-ui-action="close-nav"></div>
 <aside id="mobile-nav-drawer" class="nx-drawer nx-drawer-dark" aria-label="Mobile navigation">
   <div class="flex items-center justify-between p-5 border-b border-white/10">
     {{ brand('drawer') }}
-    <button type="button" onclick="closeMobileNav()" class="nx-icon-btn inline-flex" aria-label="Close menu"><i data-lucide="x" class="w-5 h-5"></i></button>
+    <button type="button" data-ui-action="close-nav" class="nx-icon-btn inline-flex" aria-label="Close menu"><i data-lucide="x" class="w-5 h-5"></i></button>
   </div>
   <nav class="p-3 space-y-1">
     {{ side_link(url_for('index'), 'home', 'Home', ep == 'index') }}
@@ -447,21 +420,21 @@ tailwind.config = {
 <div id="demo-controls" class="flex items-center gap-2.5 z-50">
   {% if demo_enabled %}
   <div class="relative" id="demo-switcher">
-    <button id="demo-switcher-btn" type="button" class="btn btn-sm text-white flex items-center gap-2 shadow-lg backdrop-blur-md" onclick="toggleDemoMenu()">
+    <button id="demo-switcher-btn" type="button" class="btn btn-sm text-white flex items-center gap-2 shadow-lg backdrop-blur-md" data-ui-action="demo-menu">
       <i data-lucide="sparkles" class="w-3.5 h-3.5 icon-spin-slow text-mint"></i>
       Select mode:
       <span id="demo-role-label" class="font-semibold capitalize text-mint">{{ 'Visitor' if current_role == 'guest' else current_role }}</span>
       <i data-lucide="chevron-up" class="w-3.5 h-3.5"></i>
     </button>
     <div id="demo-menu" class="hidden absolute bottom-12 left-0 w-52 nx-menu p-1.5 shadow-2xl">
-      <button type="button" onclick="setDemoRole('guest')"><span class="icon-badge icon-badge-amber w-7 h-7"><i data-lucide="eye" class="w-3.5 h-3.5"></i></span>Visitor (Log out)</button>
-      <button type="button" onclick="setDemoRole('seeker')"><span class="icon-badge icon-badge-indigo w-7 h-7"><i data-lucide="user" class="w-3.5 h-3.5"></i></span>Job Seeker (Skip)</button>
-      <button type="button" onclick="setDemoRole('employer')"><span class="icon-badge icon-badge-mint w-7 h-7"><i data-lucide="briefcase" class="w-3.5 h-3.5"></i></span>Employer (Skip)</button>
+      <button type="button" data-demo-role="guest"><span class="icon-badge icon-badge-amber w-7 h-7"><i data-lucide="eye" class="w-3.5 h-3.5"></i></span>Visitor (Log out)</button>
+      <button type="button" data-demo-role="seeker"><span class="icon-badge icon-badge-indigo w-7 h-7"><i data-lucide="user" class="w-3.5 h-3.5"></i></span>Job Seeker (Skip)</button>
+      <button type="button" data-demo-role="employer"><span class="icon-badge icon-badge-mint w-7 h-7"><i data-lucide="briefcase" class="w-3.5 h-3.5"></i></span>Employer (Skip)</button>
     </div>
   </div>
   {% endif %}
   {% if current_role == 'guest' %}
-  <button id="tour-trigger-btn" type="button" class="btn btn-sm flex items-center gap-2" onclick="startWebsiteTour()">
+  <button id="tour-trigger-btn" type="button" class="btn btn-sm flex items-center gap-2" data-ui-action="tour">
     <i data-lucide="compass" class="w-3.5 h-3.5 icon-spin-slow"></i>
     Website Tour
   </button>
@@ -478,7 +451,7 @@ tailwind.config = {
 <script src="{{ url_for('static', filename='js/chatbot.js') }}"></script>
 {% endif %}
 
-<script>
+<script nonce="{{ csp_nonce() }}">
 /* Sidebar "Choose your plan" carousel: auto-swipes every 4s, pauses on hover. */
 (function () {
   document.querySelectorAll('[data-plan-carousel]').forEach(function (root) {
@@ -522,7 +495,7 @@ tailwind.config = {
     <div id="flash-messages-data" data-messages='{{ flashed|tojson|forceescape }}' hidden></div>
   {% endif %}
 {% endwith %}
-<script>
+<script nonce="{{ csp_nonce() }}">
 (function () {
   function displayFlashMessages() {
     var element = document.getElementById('flash-messages-data');
@@ -543,7 +516,7 @@ tailwind.config = {
 {% endblock %}
 
 <!-- ==================== ICON INITIALISATION ==================== -->
-<script>
+<script nonce="{{ csp_nonce() }}">
 document.addEventListener('DOMContentLoaded', function () {
   if (window.lucide) window.lucide.createIcons();
 });

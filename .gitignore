@@ -7,3 +7,5 @@ venv/
 .vscode/
 instance/
 *.db
+
+node_modules/

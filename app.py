@@ -62,7 +62,7 @@ app.wsgi_app = client_ip.ClientIPMiddleware(app.wsgi_app)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 db.init_app(app)
-security.install_security(app)
+security.install_security(app, admin_prefix="/" + admin_auth.url_path())
 
 # First run: copy the sample job board into Supabase so job search has test data (never in production).
 if app.config.get("SUPABASE_CONFIGURED") and auth_common.demo_enabled():

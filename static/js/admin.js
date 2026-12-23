@@ -163,6 +163,13 @@
       if (rid && window.resolveReport) window.resolveReport(rid);
       return;
     }
+    const delBtn = e.target.closest('[data-delete-user], [data-delete-resume], [data-delete-application]');
+    if (delBtn) {
+      const d = delBtn.dataset;
+      if (d.deleteUser) window.adminDeleteUser(d.userType, d.deleteUser, d.email);
+      else if (d.deleteResume) window.adminDeleteResume(d.deleteResume, d.email);
+      else window.adminDeleteApplication(d.deleteApplication);
+    }
   });
 
   applyFilter();

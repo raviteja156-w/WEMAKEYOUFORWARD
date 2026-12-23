@@ -2,12 +2,50 @@
 from collections import defaultdict, deque
 from functools import wraps
 import os
+import secrets
 import time
-from flask import abort, request, current_app
+from flask import abort, g, request, current_app
 
 _hits = defaultdict(deque)
 
-def install_security(app):
+def csp_nonce():
+    """One random value per page. Inline <script> tags that carry it may run on the admin pages; injected ones can't."""
+    if "csp_nonce" not in g:
+        g.csp_nonce = secrets.token_urlsafe(18)
+    return g.csp_nonce
+
+
+def _policy(admin):
+    if admin:
+        # Admin pages: no inline code without this page's nonce, no onclick="..." attributes, no other hosts.
+        script, connect, frame, form = f"script-src 'self' 'nonce-{csp_nonce()}'", "", "frame-src 'none'", ""
+        ancestors = "frame-ancestors 'none'"
+    else:
+        # Public, employer and seeker templates still use inline <script> and onclick, so 'unsafe-inline' stays.
+        # Stripe origins allow the hosted Checkout redirect.
+        script = "script-src 'self' 'unsafe-inline' https://js.stripe.com"
+        connect = " https://api.stripe.com"
+        frame = "frame-src 'self' https://js.stripe.com https://checkout.stripe.com https://hooks.stripe.com"
+        form = " https://checkout.stripe.com"
+        ancestors = "frame-ancestors 'self'"
+    return "; ".join([
+        "default-src 'self'",
+        script,
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        "img-src 'self' data: blob: https:",
+        "connect-src 'self'" + connect,
+        frame,
+        "form-action 'self'" + form,
+        "object-src 'none'",
+        "base-uri 'self'",
+        ancestors,
+    ])
+
+
+def install_security(app, admin_prefix=None):
+    app.jinja_env.globals["csp_nonce"] = csp_nonce
+
     # Restrict request body size, protect cookies and disable JSON key sorting surprises.
     app.config.setdefault("MAX_CONTENT_LENGTH", 2 * 1024 * 1024)
     app.config.setdefault("SESSION_COOKIE_HTTPONLY", True)
@@ -66,22 +104,8 @@ def install_security(app):
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        # The templates rely on inline <script>/<style> and the Tailwind/Lucide CDNs, so 'unsafe-inline' is
-        # required (without it the whole UI - splash screen, menus, forms - stops working). Everything else
-        # is locked to the exact origins the app uses. Stripe origins allow the hosted Checkout redirect.
-        response.headers.setdefault("Content-Security-Policy", "; ".join([
-            "default-src 'self'",
-            "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com https://js.stripe.com",
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-            "font-src 'self' data: https://fonts.gstatic.com",
-            "img-src 'self' data: blob: https:",
-            "connect-src 'self' https://api.stripe.com",
-            "frame-src 'self' https://js.stripe.com https://checkout.stripe.com https://hooks.stripe.com",
-            "form-action 'self' https://checkout.stripe.com",
-            "object-src 'none'",
-            "base-uri 'self'",
-            "frame-ancestors 'self'",
-        ]))
+        admin = bool(admin_prefix) and (request.path == admin_prefix or request.path.startswith(admin_prefix + "/"))
+        response.headers.setdefault("Content-Security-Policy", _policy(admin))
         if request.is_secure:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return response
