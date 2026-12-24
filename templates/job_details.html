@@ -7,6 +7,11 @@
 
   <div class="grid lg:grid-cols-[1fr_340px] gap-8">
     <div>
+      {% if job.status != 'Approved' %}
+      <p class="card p-4 mb-6 text-sm font-medium text-navy" role="status">
+        {% if job.status == 'Expired' %}This job has closed and no longer accepts applications.{% else %}Only you can see this page. The job is not live yet (status: {{ job.status }}).{% endif %}
+      </p>
+      {% endif %}
       <!-- Header card -->
       <div class="card p-6 md:p-8 mb-6">
         <div class="flex items-start gap-4">
@@ -22,7 +27,8 @@
               <span class="flex items-center gap-1.5"><i data-lucide="map-pin" class="w-4 h-4"></i>{{ job.location }}</span>
               <span class="flex items-center gap-1.5"><i data-lucide="clock" class="w-4 h-4"></i>{{ job.type }} · {{ job.mode }}</span>
               <span class="flex items-center gap-1.5"><i data-lucide="briefcase" class="w-4 h-4"></i>{{ job.experience }}</span>
-              <span class="flex items-center gap-1.5"><i data-lucide="calendar" class="w-4 h-4"></i>Posted {{ job.posted_days_ago }} days ago</span>
+              <span class="flex items-center gap-1.5"><i data-lucide="calendar" class="w-4 h-4"></i>Posted {{ job.posted_days_ago|posted_label }}</span>
+              {% if closes %}<span class="flex items-center gap-1.5"><i data-lucide="calendar-x" class="w-4 h-4"></i>Closes {{ closes }}</span>{% endif %}
             </div>
           </div>
         </div>
@@ -32,7 +38,9 @@
             <button data-save-btn="{{ job.id }}" class="btn btn-outline {{ 'is-saved' if is_saved else '' }}">
               <i data-lucide="bookmark" class="w-4 h-4" {{ "fill='currentColor'" if is_saved else '' }}></i><span data-save-label>{{ 'Saved' if is_saved else 'Save Job' }}</span>
             </button>
-            {% if demo_role == 'employer' %}
+            {% if job.status == 'Expired' %}
+            <button class="btn btn-outline" disabled>Closed</button>
+            {% elif demo_role == 'employer' %}
             <button class="btn btn-outline" disabled title="Employers can't apply to jobs">Employer account</button>
             {% elif has_applied %}
             <button class="btn btn-primary" disabled><i data-lucide="check" class="w-4 h-4"></i>Applied</button>
@@ -48,9 +56,10 @@
       <!-- Sections -->
       <div class="card p-6 md:p-8 mb-6">
         <h2 class="font-display font-semibold text-lg text-navy mb-3 flex items-center gap-2.5"><span class="icon-badge icon-badge-indigo w-8 h-8"><i data-lucide="file-text" class="w-4 h-4"></i></span>About the role</h2>
-        <p class="text-sm text-ink/70 leading-relaxed">{{ job.about_role }}</p>
+        <p class="text-sm text-ink/70 leading-relaxed whitespace-pre-line">{{ job.about_role }}</p>
       </div>
 
+      {% if job.responsibilities %}
       <div class="card p-6 md:p-8 mb-6">
         <h2 class="font-display font-semibold text-lg text-navy mb-3 flex items-center gap-2.5"><span class="icon-badge icon-badge-mint w-8 h-8"><i data-lucide="list-checks" class="w-4 h-4"></i></span>Responsibilities</h2>
         <ul class="space-y-2">
@@ -60,6 +69,8 @@
         </ul>
       </div>
 
+      {% endif %}
+      {% if job.requirements %}
       <div class="card p-6 md:p-8 mb-6">
         <h2 class="font-display font-semibold text-lg text-navy mb-3 flex items-center gap-2.5"><span class="icon-badge icon-badge-amber w-8 h-8"><i data-lucide="clipboard-check" class="w-4 h-4"></i></span>Requirements</h2>
         <ul class="space-y-2">
@@ -69,6 +80,8 @@
         </ul>
       </div>
 
+      {% endif %}
+      {% if job.benefits %}
       <div class="card p-6 md:p-8 mb-6">
         <h2 class="font-display font-semibold text-lg text-navy mb-3 flex items-center gap-2.5"><span class="icon-badge icon-badge-rose w-8 h-8"><i data-lucide="gift" class="w-4 h-4"></i></span>Benefits</h2>
         <div class="flex flex-wrap gap-2">
@@ -76,10 +89,13 @@
         </div>
       </div>
 
+      {% endif %}
+      {% if job.about_company %}
       <div class="card p-6 md:p-8">
         <h2 class="font-display font-semibold text-lg text-navy mb-3">About {{ job.company }}</h2>
-        <p class="text-sm text-ink/70 leading-relaxed">{{ job.about_company }}</p>
+        <p class="text-sm text-ink/70 leading-relaxed whitespace-pre-line">{{ job.about_company }}</p>
       </div>
+      {% endif %}
     </div>
 
     <!-- Sidebar -->
@@ -108,9 +124,19 @@
               <p class="text-xs text-ink/50">{{ s.location }}</p>
             </div>
           </a>
+          {% else %}
+          <p class="text-xs text-ink/50">No similar jobs right now.</p>
           {% endfor %}
         </div>
       </div>
+
+      {% if demo_role != 'employer' and job.status == 'Approved' %}
+      {% if seeker_user %}
+      <button type="button" class="btn btn-ghost btn-sm text-cream/60" onclick="openModal('report-modal')"><i data-lucide="flag" class="w-4 h-4"></i>Report this job</button>
+      {% else %}
+      <a class="btn btn-ghost btn-sm text-cream/60" href="{{ url_for('seeker.login', next=request.path) }}"><i data-lucide="flag" class="w-4 h-4"></i>Report this job</a>
+      {% endif %}
+      {% endif %}
     </div>
   </div>
 </div>
@@ -127,12 +153,12 @@
       <div class="flex items-center gap-3 p-3 bg-cream-dim rounded-xl">
         <i data-lucide="file-text" class="w-5 h-5 text-navy"></i>
         <div class="text-sm">
-          {% if resume_info %}
-          <p class="font-medium text-navy">{{ seeker_user.full_name }}: JOBFLEX resume</p>
-          <p class="text-xs text-ink/50">Last updated {{ resume_info.updated_label }}. It will be sent with this application.</p>
+          {% if cv %}
+          <p class="font-medium text-navy">{{ cv.file_name }}</p>
+          <p class="text-xs text-ink/50">{{ job.company }} will see your Career Profile and can open this CV.</p>
           {% else %}
-          <p class="font-medium text-navy">No resume yet</p>
-          <p class="text-xs text-ink/50">You can still apply, but a resume improves your chances. <a class="auth-link" href="{{ url_for('seeker.resume') }}">Build one</a></p>
+          <p class="font-medium text-navy">Your Career Profile will be sent</p>
+          <p class="text-xs text-ink/50">You have not uploaded a CV file. You can still apply, or <a class="auth-link" href="{{ url_for('seeker.resume') }}">add your CV first</a>.</p>
           {% endif %}
         </div>
       </div>
@@ -148,6 +174,36 @@
   </div>
 </div>
 
+{% if seeker_user and job.status == 'Approved' %}
+<!-- Report modal -->
+<div class="nx-overlay" id="report-modal-overlay" onclick="closeModal('report-modal')"></div>
+<div class="nx-modal card p-0" id="report-modal" role="dialog" aria-modal="true" aria-labelledby="report-title">
+  <form id="report-form" data-job-id="{{ job.id }}">
+    <div class="p-6 border-b border-grey-line flex items-center justify-between">
+      <h3 id="report-title" class="font-display font-semibold text-lg text-navy">Report this job</h3>
+      <button type="button" onclick="closeModal('report-modal')" class="btn btn-ghost btn-sm !px-2" aria-label="Close"><i data-lucide="x" class="w-5 h-5"></i></button>
+    </div>
+    <div class="p-6 space-y-4">
+      <div>
+        <label for="report-reason" class="text-sm font-medium text-navy block mb-1.5">What is wrong?</label>
+        <select id="report-reason" required class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
+          <option value="">Choose a reason</option>
+          {% for reason in report_reasons %}<option>{{ reason }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="report-details" class="text-sm font-medium text-navy block mb-1.5">Details <span class="text-ink/40 font-normal">(optional)</span></label>
+        <textarea id="report-details" maxlength="500" rows="3" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo"></textarea>
+        <p class="text-xs text-ink/50 mt-1">Only the JOBFLEX team sees this, not the employer.</p>
+      </div>
+    </div>
+    <div class="p-6 border-t border-grey-line flex justify-end gap-2">
+      <button type="button" onclick="closeModal('report-modal')" class="btn btn-outline">Cancel</button>
+      <button type="submit" class="btn btn-primary">Send report</button>
+    </div>
+  </form>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
@@ -175,6 +231,15 @@ async function submitApplication(jobId) {
     </div>`;
   if (window.lucide) lucide.createIcons();
 }
+
+document.getElementById('report-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const result = await seekerPost(`/api/jobs/${e.target.dataset.jobId}/report`, {
+    reason: document.getElementById('report-reason').value, details: document.getElementById('report-details').value });
+  if (!result) return;
+  closeModal('report-modal');
+  showToast(result.message);
+});
 
 document.getElementById('submit-app-btn')?.addEventListener('click', function() {
   submitApplication(this.getAttribute('data-job-id'));

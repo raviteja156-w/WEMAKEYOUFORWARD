@@ -14,14 +14,17 @@
           {% if stripe_enabled %}
           <p class="text-sm font-semibold text-navy">Secure payment with Stripe</p>
           <p class="text-xs text-ink/55 mt-1 leading-relaxed">You'll be taken to Stripe's secure checkout to pay by card, Apple Pay or Google Pay. Your card details are entered on Stripe only and never reach JOBFLEX. Your job goes live as soon as the payment is confirmed.</p>
+          {% elif demo_enabled %}
+          <p class="text-sm font-semibold text-navy">Test site: no payment is taken</p>
+          <p class="text-xs text-ink/55 mt-1 leading-relaxed">This is a test version of JOBFLEX. Your job is published straight away.</p>
           {% else %}
-          <p class="text-sm font-semibold text-navy">Demo checkout</p>
-          <p class="text-xs text-ink/55 mt-1 leading-relaxed">Online payments are not switched on for this server yet, so no payment is taken - your job is published straight away.</p>
+          <p class="text-sm font-semibold text-navy">Payments are not available right now</p>
+          <p class="text-xs text-ink/55 mt-1 leading-relaxed">Your job is saved as a draft. Please try again later or <a class="auth-link" href="{{ url_for('contact') }}">contact support</a>.</p>
           {% endif %}
         </div>
       </div>
       {% if cancelled %}<p class="text-xs text-rose mt-4">Payment cancelled - you have not been charged.</p>{% endif %}
-      {% if draft %}<p class="text-xs text-ink/50 mt-4">Publishing: <strong class="text-navy">{{ draft.title }}</strong></p>{% endif %}
+      {% if draft %}<p class="text-xs text-ink/50 mt-4">{{ 'Posting again' if draft.renew else 'Publishing' }}: <strong class="text-navy">{{ draft.title }}</strong></p>{% endif %}
       {% set pay_label = ('Pay securely — A$' ~ package.price ~ ' AUD') if stripe_enabled else ('Publish Job — A$' ~ package.price) %}
       <button id="checkout-publish-btn" data-package="{{ package.id }}" data-job="{{ draft.job_id if draft else '' }}" data-label="{{ pay_label }}" class="btn btn-accent w-full mt-6"{% if not draft %} disabled title="Create a job first"{% endif %}>{{ pay_label }}</button>
       {% if not draft %}<p class="text-xs text-ink/50 mt-2">You have no draft job yet. <a href="{{ url_for('post_job') }}" class="text-indigo underline">Post a job</a> first.</p>{% endif %}

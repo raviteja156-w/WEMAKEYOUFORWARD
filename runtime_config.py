@@ -21,7 +21,8 @@ RECOMMENDED = {
     "SUPABASE_ANON_KEY": "email/password and Google sign-in will not work",
     "PUBLIC_BASE_URL": "links in emails and payments use the address of the incoming request",
     "ALLOWED_HOSTS": "requests for any host name are accepted",
-    "STRIPE_SECRET_KEY": "employers can publish jobs WITHOUT paying",
+    "STRIPE_SECRET_KEY": "employers can't pay, so new jobs can't be published",
+    "SMTP_HOST": "no emails are sent: notifications, job alerts and administrator invitations",
     "APPLICATIONINSIGHTS_CONNECTION_STRING": "monitoring is off",
 }
 ALTERNATIVES = {

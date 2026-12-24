@@ -614,7 +614,19 @@ def create_blueprint(admin_path):
             raise aa.AdminError("Use the Security page to manage your own account.", 403)
         if target.get("role") == "super_admin" and actor.get("role") != "super_admin":
             raise aa.AdminError("Only a Super Admin can manage another Super Admin.", 403)
+        if actor.get("role") != "super_admin" and not aa.effective_permissions(target) <= aa.effective_permissions(actor):
+            raise aa.AdminError("This administrator has permissions you do not have. Ask a Super Admin.", 403)
         return target
+
+    def _deliver_new_link(target, admin, make_link):
+        """Whoever holds the link of an existing administrator can sign in as them. Only a Super Admin gets to see
+        it; for everyone else it goes to the administrator's own mailbox, or is not created at all."""
+        is_super = admin.get("role") == "super_admin"
+        if not is_super and not aa.mail_configured():
+            raise aa.AdminError("Email is not configured, so only a Super Admin can do this.", 409)
+        target, token = make_link()
+        url, emailed = _deliver_invite(target, token, admin)
+        return target, _json_ok(emailed=emailed, expires_hours=aa.invite_hours(), **({"invite_url": url} if is_super else {}))
 
     def _checked_access(actor, role, permissions):
         if role not in aa.ROLES:
@@ -658,10 +670,9 @@ def create_blueprint(admin_path):
 
         def mutate(a):
             holder["token"] = aa.create_invite(a, admin["id"])
-        target = aa.update_admin(target["id"], mutate)
-        url, emailed = _deliver_invite(target, holder["token"], admin)
+        target, reply = _deliver_new_link(target, admin, lambda: (aa.update_admin(target["id"], mutate), holder["token"]))
         aa.audit("admin-invite-resent", admin=admin, target=target["email"])
-        return _json_ok(invite_url=url, emailed=emailed, expires_hours=aa.invite_hours())
+        return reply
 
     @bp.post("/api/admins/<admin_id>/status")
     @admin_api("admins.manage", reauth=True)
@@ -706,13 +717,12 @@ def create_blueprint(admin_path):
     @admin_api("admins.manage", reauth=True)
     def reset_admin(admin, admin_id):
         target = _target(admin, admin_id)
-        target, token = aa.reset_enrollment(target["id"], admin["id"])
-        url, emailed = _deliver_invite(target, token, admin)
+        target, reply = _deliver_new_link(target, admin, lambda: aa.reset_enrollment(target["id"], admin["id"]))
         aa.audit("admin-enrollment-reset", admin=admin, target=target["email"])
         aa.notify(target, "Your JOBFLEX admin sign-in was reset",
                   "All your passkeys, your authenticator app and recovery codes were removed by "
                   f"{admin.get('name')}. Use the new invitation to register again.")
-        return _json_ok(invite_url=url, emailed=emailed, expires_hours=aa.invite_hours())
+        return reply
 
     @bp.post("/api/admins/<admin_id>/passkeys/<cred_id>/revoke")
     @admin_api("admins.manage", reauth=True)

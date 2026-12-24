@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Stop job alert — JOBFLEX{% endblock %}
+{% block content %}
+<div class="max-w-lg mx-auto px-4 py-16">
+  <div class="card p-8 text-center">
+    {% if done %}
+    <h1 class="font-display text-xl font-bold text-navy">This job alert is off</h1>
+    <p class="text-sm text-ink/60 mt-2">You will not get more emails for it. Your search is still saved, so you can turn it on again.</p>
+    <a href="{{ url_for('seeker.alerts') }}" class="btn btn-primary btn-sm mt-5">My job alerts</a>
+    {% else %}
+    <h1 class="font-display text-xl font-bold text-navy">Stop this job alert?</h1>
+    <p class="text-sm text-ink/60 mt-2">You will not get more emails for this search.</p>
+    <form method="post" class="mt-5"><button type="submit" class="btn btn-primary btn-sm">Stop this alert</button></form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,5 +1,6 @@
 """Supabase-only persistence layer. No local SQLite database is created."""
 import os
+import unicodedata
 import zlib
 import logging
 from functools import lru_cache
@@ -86,6 +87,24 @@ def get_company(employer_id):
     company["initials"] = "".join(w[0] for w in words[:2]).upper() or "?"
     company["color"] = BRAND_COLOURS[zlib.crc32(company["name"].encode()) % len(BRAND_COLOURS)]
     return company
+
+def same_name(a, b):
+    """Company names that a reader would take for the same one: case, spaces and punctuation do not count."""
+    a, b = ("".join(c for c in unicodedata.normalize("NFKC", x or "").casefold() if c.isalnum()) or (x or "").strip()
+            for x in (a, b))
+    return a == b
+
+def company_name_taken(name, employer_id):
+    """True if another employer uses this name: job seekers must be able to trust who posted a job."""
+    start = 0
+    while True:
+        rows = get_db().table("companies").select("employer_id,name").order("employer_id") \
+            .range(start, start + 999).execute().data or []
+        if any(r["employer_id"] != employer_id and same_name(r["name"], name) for r in rows):
+            return True
+        if len(rows) < 1000:
+            return False
+        start += 1000
 
 def save_company(employer_id, c):
     client = get_db()

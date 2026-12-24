@@ -5,7 +5,7 @@ Validates:
 2. Search, Filtering, and Sanitization (SQLi, XSS)
 3. Auth Pages, CSRF Defense, and Inline Form Validation
 4. Route Guards & Access Control Redirects (Seeker & Employer)
-5. Job Seeker Lifecycle (Dashboard, Profile, Resume, Saved Roles, Applications, Matches, Upgrade)
+5. Job Seeker Lifecycle (Dashboard, Profile, Resume, Saved Roles, Applications, Matches)
 6. Employer Hiring Lifecycle (Dashboard, Post Job, Checkout, Candidates, Stage Moves)
 7. Admin Moderation & Reports (Dashboard, Suspend, Approve, Resolve)
 8. Role Separation & Privilege Escalation Protections
@@ -112,7 +112,6 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
             ('/seeker/resume', "Seeker Resume"),
             ('/seeker/applications', "Seeker Applications"),
             ('/seeker/matches', "Seeker Matches"),
-            ('/seeker/upgrade', "Seeker Upgrade"),
             ('/seeker/saved', "Seeker Saved Roles"),
             ('/seeker/interview-practice', "Seeker Interview Practice"),
             ('/seeker/alerts', "Seeker Job Alerts"),
@@ -146,7 +145,7 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
 
         seeker_pages = [
             '/dashboard/seeker', '/seeker/profile', '/seeker/resume',
-            '/seeker/applications', '/seeker/matches', '/seeker/upgrade',
+            '/seeker/applications', '/seeker/matches',
             '/seeker/saved', '/seeker/interview-practice', '/seeker/alerts'
         ]
         for url in seeker_pages:
@@ -179,10 +178,6 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
         res_apply = c_seeker.post('/api/jobs/1000/apply', json={"cover_note": "Automated test note."})
         self.assertEqual(res_apply.status_code, 200)
         self.assertTrue(res_apply.json.get("ok"))
-
-        # Subscription Upgrade
-        res_upg = c_seeker.post('/seeker/upgrade', data={"plan": "premium"}, follow_redirects=True)
-        self.assertEqual(res_upg.status_code, 200)
 
     # ----------------- SECTION 6: EMPLOYER LIFECYCLE -----------------
     def test_employer_lifecycle_and_hiring(self):

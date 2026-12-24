@@ -3,7 +3,7 @@ Stripe payments (hosted Stripe Checkout).
 
 Security model
 * Card details never touch this server: the browser is redirected to Stripe's hosted Checkout page (PCI SAQ-A).
-* Prices are taken ONLY from the server (data.PACKAGES / SEEKER_PREMIUM_PRICE). The browser sends a package id,
+* Prices are taken ONLY from the server (data.PACKAGES). The browser sends a package id,
   never an amount; unknown ids are rejected.
 * A purchase is fulfilled only after the server itself confirms it with Stripe:
     - the signed webhook  POST /stripe/webhook  (signature checked with STRIPE_WEBHOOK_SECRET), and/or
@@ -16,9 +16,10 @@ Security model
   answers 500 so Stripe sends the event again, and the next attempt continues where the last one stopped.
 * JSON endpoints require the CSRF token (X-CSRF-Token header) and a same-origin request.
 * Secrets come only from the environment:  STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET  (+ optional
-  STRIPE_PUBLISHABLE_KEY, STRIPE_CURRENCY, SEEKER_PREMIUM_PRICE, PUBLIC_BASE_URL). Nothing is logged.
+  STRIPE_PUBLISHABLE_KEY, PUBLIC_BASE_URL). Nothing is logged.
 
-When STRIPE_SECRET_KEY is not set the app keeps its demo behaviour (no real payment), so it works locally.
+When STRIPE_SECRET_KEY is not set, jobs are published without payment in demo mode only (testing); a real site
+answers "payments are not available" instead.
 """
 import hmac
 import logging
@@ -29,7 +30,9 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, abort, flash, jsonify, redirect, request, session, url_for
 
+import auth_common
 import data
+import job_alerts
 import job_store
 from db import get_db
 
@@ -38,8 +41,7 @@ bp = Blueprint("payments", __name__)
 
 KIND_JOB = "job_package"
 KIND_JOB_BULK = "job_bulk"
-KIND_PREMIUM = "seeker_premium"
-KINDS = (KIND_JOB, KIND_JOB_BULK, KIND_PREMIUM)
+KINDS = (KIND_JOB, KIND_JOB_BULK)
 JOB_CURRENCY = "aud"          # job posts are always charged in Australian dollars
 
 # payments.status while a payment is being applied: "processing:<unix time>", then "paid" or "failed".
@@ -57,25 +59,17 @@ def enabled():
     return key.startswith(("sk_live_", "sk_test_", "rk_live_", "rk_test_"))
 
 
+def free_publishing():
+    """Testing only: publish without payment. A real site with a missing or mistyped Stripe key must not give jobs away."""
+    return not enabled() and auth_common.demo_enabled()
+
+
+UNAVAILABLE = "Online payments are not available right now, so this job can't be published yet. It is saved as a draft."
+PAYABLE = ("Draft", job_store.EXPIRED)       # a first post, or putting a finished job online again
+
+
 def webhook_secret():
     return (os.environ.get("STRIPE_WEBHOOK_SECRET") or "").strip()
-
-
-def currency():
-    cur = (os.environ.get("STRIPE_CURRENCY") or "aud").strip().lower()
-    return cur if len(cur) == 3 and cur.isalpha() else "aud"
-
-
-def currency_label():
-    return currency().upper()
-
-
-def premium_price():
-    try:
-        value = Decimal(os.environ.get("SEEKER_PREMIUM_PRICE") or "19")
-    except Exception:
-        value = Decimal("19")
-    return max(Decimal("0.50"), min(value, Decimal("10000")))
 
 
 def _minor(amount):
@@ -153,7 +147,7 @@ class NotApplied(Exception):
     """A paid session could not be applied (yet). Stripe must send it again."""
 
 
-def _claim(session_id, kind, amount, cur, employer_id=None, seeker_id=None, job_id=None, package_id=None):
+def _claim(session_id, kind, amount, cur, employer_id=None, job_id=None, package_id=None):
     """Reserve a paid session for this call. Returns the reservation, or None if it was already applied.
     Raises if it cannot be recorded or another worker is still applying it."""
     mine = f"processing:{int(time.time())}"
@@ -162,7 +156,7 @@ def _claim(session_id, kind, amount, cur, employer_id=None, seeker_id=None, job_
             "stripe_session_id": session_id, "status": mine,
             # A bulk order is several job packages; the table's check constraint has no separate kind for it.
             "kind": KIND_JOB if kind == KIND_JOB_BULK else kind,
-            "amount": float(amount), "currency": cur, "employer_id": employer_id, "seeker_id": seeker_id,
+            "amount": float(amount), "currency": cur, "employer_id": employer_id,
             "job_id": job_id, "package": package_id,
         }).execute()
         return mine
@@ -221,7 +215,7 @@ def _publish_job(employer_id, job_id, pkg):
     if not job or job.get("employer_id") != employer_id:
         log.error("Paid session references a job that does not belong to the employer (job %s)", job_id)
         return False
-    job_store.update_job(job_id, status="Approved", package=pkg["id"], featured=False, urgent=False)
+    job_store.publish_job(job_id, pkg)
     return True
 
 
@@ -232,6 +226,8 @@ def publish_paid_jobs(employer_id, job_ids, pkg):
         if _publish_job(employer_id, job_id, pkg):
             job_store.record_order(employer_id, job_id, pkg)
             live += 1
+    if live:
+        job_alerts.start()
     return live
 
 
@@ -260,8 +256,7 @@ def fulfill(cs):
     kind = md.get("kind")
     cur = (cs.get("currency") or "").lower()
     total = cs.get("amount_total")
-    expected_cur = JOB_CURRENCY if kind in (KIND_JOB, KIND_JOB_BULK) else currency()
-    if cur != expected_cur:
+    if cur != JOB_CURRENCY:
         log.error("Stripe session %s has unexpected currency", sid)
         return False, None
     try:
@@ -284,15 +279,6 @@ def fulfill(cs):
             _apply(sid, kind, bulk_total(len(job_ids)), cur, lambda: _publish_order(sid, employer_id, job_ids, pkg),
                    employer_id=employer_id, job_id=job_ids[0], package_id=pkg["id"])
             return True, kind
-        if kind == KIND_PREMIUM:
-            seeker_id = int(md.get("seeker_id"))
-            if total != _minor(premium_price()):
-                log.error("Stripe session %s premium amount mismatch", sid)
-                return False, None
-            import seeker_store
-            _apply(sid, kind, premium_price(), cur, lambda: seeker_store.update_seeker(seeker_id, plan="premium"),
-                   seeker_id=seeker_id, package_id="premium")
-            return True, kind
     except (TypeError, ValueError):
         log.error("Stripe session %s has malformed metadata", sid)
     except Exception as exc:
@@ -305,6 +291,7 @@ def fulfill(cs):
 def create_job_session(employer, job_id, pkg):
     stripe = _stripe()
     base = _base_url()
+    last_time = str((job_store.get_job(job_id) or {}).get("published_at") or "")   # a renewal is a new payment
     return stripe.checkout.Session.create(
         mode="payment",
         line_items=[{"quantity": 1, "price_data": {
@@ -315,8 +302,8 @@ def create_job_session(employer, job_id, pkg):
         metadata={"kind": KIND_JOB, "employer_id": str(employer["id"]), "job_id": str(job_id), "package": pkg["id"]},
         payment_intent_data={"metadata": {"kind": KIND_JOB, "job_id": str(job_id)}},
         success_url=base + url_for("payments.success") + "?session_id={CHECKOUT_SESSION_ID}",
-        cancel_url=base + url_for("checkout", package=pkg["id"]) + "&cancelled=1",
-        idempotency_key=f"job-{employer['id']}-{job_id}-{pkg['id']}-{session.get('_csrf', '')[:12]}",
+        cancel_url=base + url_for("checkout", job=job_id) + "&cancelled=1",
+        idempotency_key=f"job-{employer['id']}-{job_id}-{pkg['id']}-{last_time}-{session.get('_csrf', '')[:12]}",
     )
 
 
@@ -342,23 +329,6 @@ def create_bulk_session(employer, job_ids, pkg):
     )
 
 
-def create_premium_session(seeker):
-    stripe = _stripe()
-    base = _base_url()
-    return stripe.checkout.Session.create(
-        mode="payment",
-        line_items=[{"quantity": 1, "price_data": {
-            "currency": currency(), "unit_amount": _minor(premium_price()),
-            "product_data": {"name": "JOBFLEX Premium (job seeker)"}}}],
-        customer_email=seeker.get("email") or None,
-        client_reference_id=f"seeker-{seeker['id']}",
-        metadata={"kind": KIND_PREMIUM, "seeker_id": str(seeker["id"])},
-        success_url=base + url_for("payments.success") + "?session_id={CHECKOUT_SESSION_ID}",
-        cancel_url=base + url_for("seeker.upgrade") + "?cancelled=1",
-    )
-
-
-# ------------------------------------------------------------------ routes --
 @bp.post("/api/payments/job-checkout")
 def api_job_checkout():
     from employer_auth import current_employer
@@ -366,8 +336,10 @@ def api_job_checkout():
     if not employer:
         return jsonify({"ok": False, "error": "Please log in as an employer."}), 401
     guard_json()
-    if not enabled():
+    if free_publishing():
         return jsonify({"ok": True, "stripe": False})          # demo mode: caller falls back to /api/checkout
+    if not enabled():
+        return jsonify({"ok": False, "error": UNAVAILABLE}), 503
     payload = request.get_json(silent=True) or {}
     pkg = package(payload.get("package"))
     if not pkg:
@@ -383,6 +355,8 @@ def api_job_checkout():
         return jsonify({"ok": False, "error": "No draft job to publish."}), 404
     if job.get("status") == "Approved":
         return jsonify({"ok": False, "error": "This job is already live."}), 409
+    if job.get("status") not in PAYABLE:
+        return jsonify({"ok": False, "error": "This job can't be published. Contact support if you think that is wrong."}), 409
     try:
         cs = create_job_session(employer, job["id"], pkg)
     except Exception as exc:
@@ -412,6 +386,8 @@ def api_bulk_checkout():
     pkg = package()
     total = bulk_total(len(job_ids))
     summary = {"count": len(job_ids), "unit_price": job_price(), "total": float(total), "currency": JOB_CURRENCY.upper()}
+    if not enabled() and not free_publishing():
+        return jsonify({"ok": False, "error": UNAVAILABLE}), 503
     if not enabled():
         # Demo mode (no Stripe key on this server): publish straight away, exactly like the single-job demo checkout.
         live = publish_paid_jobs(employer["id"], job_ids, pkg)
@@ -427,7 +403,6 @@ def api_bulk_checkout():
 @bp.get("/payments/success")
 def success():
     from employer_auth import current_employer
-    from seeker_auth import current_seeker
     sid = (request.args.get("session_id") or "").strip()
     if not enabled() or not sid.startswith("cs_") or len(sid) > 255:
         return redirect(url_for("index"))
@@ -437,24 +412,19 @@ def success():
         flash("We couldn't confirm that payment. If you were charged, it will be applied automatically.", "error")
         return redirect(url_for("index"))
     md = dict(cs.get("metadata") or {})
-    employer, seeker = current_employer(), current_seeker()
-    owner_ok = ((md.get("kind") in (KIND_JOB, KIND_JOB_BULK) and employer and str(employer["id"]) == md.get("employer_id")) or
-                (md.get("kind") == KIND_PREMIUM and seeker and str(seeker["id"]) == md.get("seeker_id")))
-    if not owner_ok:
+    employer = current_employer()
+    if md.get("kind") not in KINDS or not employer or str(employer["id"]) != md.get("employer_id"):
         abort(403)
     ok, kind = fulfill(cs)
     if not ok:
         flash("Your payment is still processing. We'll apply it as soon as Stripe confirms it.", "info")
-        return redirect(url_for("employer_dashboard" if md.get("kind") in (KIND_JOB, KIND_JOB_BULK) else "seeker.upgrade"))
+        return redirect(url_for("employer_dashboard"))
     if kind == KIND_JOB:
         flash("Payment received - your job is live.", "success")
-        return redirect(url_for("employer_dashboard"))
-    if kind == KIND_JOB_BULK:
+    else:
         count = len(parse_job_ids(md.get("job_ids") or ""))
         flash(f"Payment received - your {count} jobs are live.", "success")
-        return redirect(url_for("employer_dashboard"))
-    flash("Payment received - you're on Premium. All your matching jobs are unlocked.", "success")
-    return redirect(url_for("seeker.matches"))
+    return redirect(url_for("employer_dashboard"))
 
 
 @bp.post("/stripe/webhook")

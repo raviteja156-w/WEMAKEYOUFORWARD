@@ -11,7 +11,7 @@ Routes (all under /seeker):
     GET       /google         Start "Continue with Google"
     GET       /google/callback
 
-Portal pages (profile, applications, resume, matches, upgrade) live in seeker_portal.py.
+Portal pages (profile, applications, resume, matches) live in seeker_portal.py.
 """
 import secrets
 from functools import wraps
@@ -336,9 +336,7 @@ def seed_demo(password):
         if job:
             store.add_application(sid, job["id"])
             row_app = next(a for a in store.get_applications(sid) if a["job_id"] == job["id"])
-            store.set_application_status(sid, row_app["id"], status)
-            # keep the employer's applicant board in step with the seeker's status
-            store.get_db().table("applications").update({"stage": "New" if status == "Applied" else status}) \
+            store.get_db().table("applications").update({"status": status, "stage": "New" if status == "Applied" else status}) \
                 .eq("id", row_app["id"]).execute()
     for title in ("UX Designer", "Marketing Coordinator"):
         if by_title.get(title):

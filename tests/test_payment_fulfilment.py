@@ -32,7 +32,7 @@ def drafts(count):
 
 def session(kind, sid="cs_test_1", **metadata):
     ids = metadata.get("job_ids", "x").split(",")
-    total = {"job_bulk": 2900 * len(ids), "job_package": 2900, "seeker_premium": 1900}[kind]
+    total = {"job_bulk": 2900 * len(ids), "job_package": 2900}[kind]
     return {"id": sid, "object": "checkout.session", "payment_status": "paid", "status": "complete", "currency": "aud",
             "amount_total": total, "metadata": {"kind": kind, "package": "standard", **metadata}}
 
@@ -88,15 +88,6 @@ def test_failure_half_way_is_retried_without_double_counting(paid):
     assert send(bulk(ids)) == 200
     assert live(paid, ids) == ids and ordered(paid, ids) == ids
     assert [r["status"] for r in paid.rows["payments"]] == ["paid"]
-
-
-def test_premium_upgrade_failure_is_retried(paid):
-    import seeker_store
-    cs = session("seeker_premium", seeker_id="1")
-    with mock.patch.object(seeker_store, "update_seeker", side_effect=ConnectionError):
-        assert send(cs) == 500
-    assert send(cs) == 200
-    assert next(s for s in paid.rows["seekers"] if s["id"] == 1)["plan"] == "premium"
 
 
 def test_payment_that_cannot_be_saved_is_not_applied(paid):

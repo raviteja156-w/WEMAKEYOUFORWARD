@@ -20,18 +20,18 @@
     "industries": {{ industries | tojson }},
     "jobTypes": {{ job_types | tojson }},
     "workModes": {{ work_modes | tojson }},
-    "experienceLevels": {{ experience_levels | tojson }}
+    "experienceLevels": {{ experience_levels | tojson }},
+    "synonyms": {{ synonyms | tojson }}
   }
 }
 </script>
 <script>
 (function() {
-  const data = JSON.parse(document.getElementById('jobflex-bootstrap-data')?.textContent || document.getElementById('nexora-bootstrap-data')?.textContent || '{}');
+  const data = JSON.parse(document.getElementById('jobflex-bootstrap-data')?.textContent || '{}');
   window.JOBFLEX_JOBS = window.NEXORA_JOBS = data.jobs || [];
   window.JOBFLEX_SAVED = window.NEXORA_SAVED = data.saved || [];
   window.JOBFLEX_APPLIED = window.NEXORA_APPLIED = data.applied || [];
   window.JOBFLEX_ROLE = window.NEXORA_ROLE = data.role || 'guest';
-  window.JOBFLEX_PREVIEW = window.NEXORA_PREVIEW = false;
   window.JOBFLEX_FILTER_OPTIONS = window.NEXORA_FILTER_OPTIONS = data.filters || {};
 })();
 </script>

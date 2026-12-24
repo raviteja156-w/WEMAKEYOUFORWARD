@@ -408,7 +408,7 @@ class FutureAdministratorTests(AdminAuthBase):
             self.assertEqual(new.post("/api/admin/users/seeker/1/delete", headers=h).status_code, 403)
             deleted.assert_not_called()
         self.assertEqual(new.post("/api/admin/settings/location-scope", json={"scope": "WORLD"}, headers=h).status_code, 403)
-        with mock.patch("data.get_job", return_value={"id": 5}), mock.patch("job_store.update_job"):
+        with mock.patch("data.get_job", return_value={"id": 5, "status": "Review"}), mock.patch("job_store.update_job"):
             self.assertEqual(new.post("/api/admin/jobs/5/moderate", json={"action": "approve"}, headers=h).status_code, 200)
         # A delegated admin manager can never create a Super Admin or grant permissions they lack.
         mgr = self.client()

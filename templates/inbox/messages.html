@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "seeker/_macros.html" import page_head with context %}
+{% block title %}Messages — JOBFLEX{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto px-4 md:px-8 py-8 md:py-10">
+  {{ page_head('message-square-text', 'Messages', 'Talk to employers about jobs you applied for.' if role == 'seeker' else 'Talk to people who applied for your jobs.') }}
+  {% if rows %}
+  <ul class="space-y-3">
+    {% for r in rows %}
+    <li>
+      <a href="{{ url_for('inbox.conversation', role=role, application_id=r.id) }}" class="card p-4 flex items-center gap-3">
+        <span class="nx-avatar shrink-0">{{ r.initials }}</span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-sm font-semibold text-navy truncate">{{ r.name }}{% if r.unread %} <span class="chip chip-mint">New</span>{% endif %}</span>
+          <span class="block text-xs text-ink/50 truncate">{{ r.job }}</span>
+          <span class="block text-sm text-ink/60 truncate mt-0.5">{% if r.last.sender == role %}You: {% endif %}{{ r.last.body }}</span>
+        </span>
+        <time data-local datetime="{{ r.last.created_at }}" class="text-xs text-ink/40 shrink-0">{{ r.last.created_at[:10] }}</time>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="card p-10 text-center">
+    <i data-lucide="message-square-text" class="w-8 h-8 mx-auto mb-3 text-grey"></i>
+    <p class="font-display font-semibold text-navy">No messages yet</p>
+    {% if role == 'seeker' %}
+    <p class="text-sm text-ink/60 mt-1 max-w-sm mx-auto">To write to an employer, open one of your applications and choose Message.</p>
+    <a href="{{ url_for('seeker.applications') }}" class="btn btn-primary btn-sm mt-4">My Applications</a>
+    {% else %}
+    <p class="text-sm text-ink/60 mt-1 max-w-sm mx-auto">To write to someone, open an applicant and choose Message.</p>
+    <a href="{{ url_for('applicants') }}" class="btn btn-primary btn-sm mt-4">Applicants</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

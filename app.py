@@ -5,7 +5,8 @@ import re
 import secrets
 import time
 import unicodedata
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -17,7 +18,9 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 import data
 import db
 import job_store
+import account
 import auth_common
+import billing
 import employer_auth
 import seeker_auth
 import seeker_portal
@@ -26,6 +29,8 @@ import client_ip
 import cv_files
 import encryption
 import geo
+import inbox
+import job_alerts
 import payments
 import admin_auth
 import admin_routes
@@ -79,6 +84,10 @@ app.register_blueprint(seeker_portal.api_bp)
 app.register_blueprint(chatbot.bp)
 app.register_blueprint(geo.bp)
 app.register_blueprint(payments.bp)
+app.register_blueprint(account.bp)
+app.register_blueprint(billing.bp)
+app.register_blueprint(inbox.bp)
+app.register_blueprint(job_alerts.api_bp)
 
 
 ADMIN_PATH = admin_auth.url_path()      # secret admin URL prefix (see admin_auth.py)
@@ -121,15 +130,16 @@ def inject_globals():
         role = current_role()
         if role in ("employer", "seeker"):
             role = "guest"         # these views can no longer be faked
+    me = employer or seeker_row
     return {
         "demo_role": role,
+        "unread": inbox.unread_counts(role, me["id"]) if me else {"bell": 0, "messages": 0},
         "employer_user": employer,
         "employer_company": current_company(),
         "seeker_user": store.seeker_display(seeker_row) if seeker_row else None,
         "csrf_token": employer_auth.csrf_token,
         "saved_count": len(store.saved_job_ids(seeker_row["id"])) if seeker_row else 0,
         "stripe_enabled": payments.enabled(),
-        "currency_label": payments.currency_label(),
         "job_price": data.JOB_POST_PRICE,
         "max_bulk_jobs": data.MAX_BULK_JOBS,
         "support_email": SUPPORT_EMAIL,
@@ -171,6 +181,14 @@ def security_headers(resp):
         resp.headers["Cache-Control"] = "no-store"
         resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         resp.headers["Referrer-Policy"] = "no-referrer"   # never leak the secret URL to other sites
+    return resp
+
+
+@app.after_request
+def send_due_alerts(resp):
+    """Daily and weekly job alerts have no scheduler: ordinary page views start the check (see job_alerts.py)."""
+    if request.method == "GET" and app.config["SUPABASE_CONFIGURED"] and request.endpoint not in ("static", "healthz"):
+        job_alerts.check_soon()
     return resp
 
 
@@ -266,19 +284,24 @@ def readyz():
 @app.route("/")
 def index():
     live = data.live_jobs()
-    featured_jobs = [j for j in live if j["featured"]][:6]
+    latest_jobs = sorted(live, key=lambda j: not j["featured"])[:6]       # featured first, then the newest
     categories = {}
     for j in live:
         categories.setdefault(j["industry"], 0)
         categories[j["industry"]] += 1
-    return render_template("index.html", featured_jobs=featured_jobs, categories=categories,
+    return render_template("index.html", latest_jobs=latest_jobs, categories=categories,
                             live_count=len(live), hiring_count=len({_slug(j["company"]) for j in live}),
                             salary_label=data.salary_label)
 
 
+# What the job list in the browser needs. The rest (texts, view counts, internal ids) stays on the server.
+LIST_FIELDS = ("id", "title", "company", "company_initials", "company_color", "location", "type", "mode", "experience",
+               "industry", "salary_min", "salary_max", "tags", "featured", "urgent", "posted_days_ago")
+
+
 @app.route("/jobs")
 def jobs():
-    live_jobs = data.live_jobs()
+    live_jobs = [{k: j[k] for k in LIST_FIELDS} for j in data.live_jobs()]
     return render_template(
         "jobs.html",
         jobs_json=live_jobs,
@@ -290,6 +313,8 @@ def jobs():
         work_modes=data.WORK_MODES,
         experience_levels=data.EXPERIENCE_LEVELS,
         salary_label=data.salary_label,
+        searches=job_alerts.for_seeker(current_seeker()["id"])[:3] if current_seeker() else [],
+        frequencies=job_alerts.FREQUENCIES, synonyms=job_alerts.SYNONYMS,
     )
 
 
@@ -342,6 +367,11 @@ def contact():
     return render_template("contact.html")
 
 
+@app.get("/career-resources")
+def career_resources():
+    return render_template("career_resources.html")
+
+
 def search_indexing():
     """Google may list the site only after launch, when SEARCH_INDEXING=1 is set. Until then it is a test site."""
     return os.environ.get("SEARCH_INDEXING", "").strip() == "1"
@@ -360,7 +390,7 @@ def robots_txt():
 
 @app.get("/sitemap.xml")
 def sitemap_xml():
-    paths = [url_for(n) for n in ("index", "jobs", "companies", "contact", "privacy", "terms")]
+    paths = [url_for(n) for n in ("index", "jobs", "companies", "career_resources", "contact", "privacy", "terms")]
     live = data.live_jobs()
     paths += [url_for("company_jobs", slug=s) for s in sorted({_slug(j["company"]) for j in live})]
     paths += [url_for("job_details", job_id=j["id"]) for j in live]
@@ -384,26 +414,28 @@ def favicon():
 def job_details(job_id):
     job = data.get_job(job_id)
     employer = current_employer()
-    # Drafts / pending / rejected jobs are only visible to the employer who owns them.
-    if not job or (job["status"] != "Approved" and not (employer and job_store._owns(employer, job))):
+    if not job:
         return render_template("404.html"), 404
-    if not (employer and job_store._owns(employer, job)):
-        job_store.add_view(job_id)
+    is_owner = bool(employer and job_store._owns(employer, job))
     me = current_seeker()
-    is_saved = has_applied = False
-    percent, resume_info = 0, None
+    is_saved = bool(me and job_id in store.saved_job_ids(me["id"]))
+    has_applied = bool(me and job_id in store.applied_job_ids(me["id"]))
+    # A job that is not live is only for the employer who owns it. People who saved it or applied to it keep seeing
+    # it after it has ended.
+    ended = job["status"] == job_store.EXPIRED and (is_saved or has_applied)
+    if job["status"] != "Approved" and not (is_owner or ended):
+        return render_template("404.html"), 404
+    if job["status"] == "Approved" and not is_owner:
+        job_store.add_view(job_id)
+    percent, cv = 0, None
     if me:
-        is_saved = job_id in store.saved_job_ids(me["id"])
-        has_applied = job_id in store.applied_job_ids(me["id"])
-        profile = store.get_profile(me["id"])
-        percent = store.profile_completion(me, profile)[0]
-        resume_info = store.get_resume(me["id"])
-        if resume_info:
-            resume_info["updated_label"] = store.format_date(resume_info["updated_at"])
+        percent = store.profile_completion(me, store.get_profile(me["id"]))[0]
+        cv = seeker_portal._saved_cv(me["id"])
     similar = [j for j in data.live_jobs() if j["industry"] == job["industry"] and j["id"] != job_id][:3]
     return render_template("job_details.html", job=job, is_saved=is_saved, has_applied=has_applied,
-                           similar=similar, profile_percent=percent, resume_info=resume_info,
-                           salary_label=data.salary_label)
+                           similar=similar, profile_percent=percent, cv=cv, salary_label=data.salary_label,
+                           closes=store.format_date(job["closing_date"]),
+                           report_reasons=seeker_portal.REPORT_REASONS)
 
 
 @app.route("/dashboard/seeker")
@@ -413,10 +445,10 @@ def seeker_dashboard():
     apps = seeker_portal._applications_view(ctx["row"]["id"])
     counts = {st: sum(1 for a in apps if a["status"] == st) for st in store.APPLICATION_STATUSES}
     saved = [j for j in (data.get_job(i) for i in store.saved_job_ids(ctx["row"]["id"])) if j]
-    matching_alerts = seeker_portal.matching_alerts_for_seeker(ctx["row"]["id"])
+    matching_alerts = job_alerts.recent_matches(ctx["row"]["id"])
     return render_template("seeker_dashboard.html", **ctx, applications=apps, status_counts=counts,
                            saved=saved, statuses=store.APPLICATION_STATUSES,
-                           matching_alerts=matching_alerts,
+                           matching_alerts=matching_alerts, interviews=seeker_portal.upcoming_interviews(apps),
                            resume_updated=store.format_date(ctx["resume"]["updated_at"]) if ctx["resume"] else "",
                            salary_label=data.salary_label)
 
@@ -428,7 +460,7 @@ def employer_dashboard():
     my_jobs = sorted(data.jobs_for_employer(employer), key=lambda j: j["posted_days_ago"])
     live_jobs = [j for j in my_jobs if j["status"] == "Approved"]
     my_candidates = data.candidates_for_employer(employer)
-    shortlisted = sum(1 for c in my_candidates if c["stage"] in ("Shortlisted", "Interview", "Hired"))
+    shortlisted = sum(1 for c in my_candidates if c["stage"] in ("Shortlisted", "Interview", "Offer", "Hired"))
     recent_applicants = sorted(my_candidates, key=lambda c: c["applied_date"], reverse=True)[:5]
     if request.args.get("bulk_cancelled") == "1":
         flash("Payment cancelled - you have not been charged. Your uploaded jobs are saved as drafts.", "info")
@@ -483,7 +515,7 @@ def pricing():
     if current_employer():
         return render_template("pricing.html", packages=data.PACKAGES)
     if current_seeker():
-        return redirect(url_for("seeker.upgrade"))      # seekers see their own plans
+        return redirect(url_for("seeker_dashboard"))    # JOBFLEX is free for job seekers
     if current_role() == "admin":
         return render_template("pricing.html", packages=data.PACKAGES)
     return redirect(url_for("employer.login", next=url_for("pricing")))
@@ -493,8 +525,11 @@ def pricing():
 @employer_required
 def checkout():
     package = data.STANDARD_PACKAGE
-    latest = job_store.latest_draft(current_employer())
-    draft = {"job_id": latest["id"], "title": latest["title"]} if latest else {}
+    employer = current_employer()
+    job = job_store.get_job(request.args.get("job")) if request.args.get("job") else job_store.latest_draft(employer)
+    if job and (job.get("employer_id") != employer["id"] or job["status"] not in payments.PAYABLE):
+        return render_template("404.html"), 404
+    draft = {"job_id": job["id"], "title": job["title"], "renew": job["status"] != "Draft"} if job else {}
     return render_template("checkout.html", package=package, draft=draft,
                            cancelled=request.args.get("cancelled") == "1")
 
@@ -503,8 +538,12 @@ def checkout():
 @employer_required
 def applicants():
     mine = data.candidates_for_employer(current_employer())
-    grouped = {s: [c for c in mine if c["stage"] == s] for s in data.STAGES}
-    return render_template("applicants.html", grouped=grouped, stages=data.STAGES)
+    job = data.get_job(request.args.get("job"))         # set when opened from a notification about one job
+    if job:
+        mine = [c for c in mine if c["job_id"] == job["id"]]
+    grouped = {s: [c for c in mine if c["stage"] == s] for s in job_store.STAGES}
+    return render_template("applicants.html", grouped=grouped, stages=job_store.STAGES, candidates=mine,
+                           only_job=job if mine else None)
 
 
 # --- Admin dashboard (sign-in lives in admin_routes.py: passkey + mandatory TOTP) ----------
@@ -525,7 +564,7 @@ def admin():
     employers = []
     if can("users.manage"):                 # personal data is only loaded for admins allowed to manage users
         try:
-            seekers = db.get_db().table("seekers").select("id, email, full_name, plan, created_at").order("created_at", desc=True).limit(20).execute().data or []
+            seekers = db.get_db().table("seekers").select("id, email, full_name, created_at").order("created_at", desc=True).limit(20).execute().data or []
             seekers = [encryption.decrypt_row("seekers", r) for r in seekers]
             employers = db.get_db().table("employers").select("id, email, created_at, companies(name, registered_name)").order("created_at", desc=True).limit(20).execute().data or []
         except Exception:
@@ -606,55 +645,13 @@ def api_demo_role():
 @app.post("/api/post-job")
 @employer_required
 def api_post_job():
-    payload = request.json or {}
-    employer, company = current_employer(), current_company()
-    def money(key, default):
-        try:
-            return max(0, min(10_000_000, int(float(payload.get(key) or default))))
-        except (TypeError, ValueError):
-            return default
-
-    def pick(key, options):
-        value = payload.get(key)
-        return value if value in options else options[0]
-
-    title = (str(payload.get("title") or "").strip() or "Untitled role")[:120]
-    salary_min, salary_max = money("salary_min", 60000), money("salary_max", 90000)
-    if salary_max < salary_min:
-        salary_min, salary_max = salary_max, salary_min
-    closing = str(payload.get("closing_date") or "")[:10]
-    try:
-        closing = date.fromisoformat(closing).isoformat()
-    except ValueError:
-        closing = (date.today() + timedelta(days=30)).isoformat()
-    experience = pick("experience", data.EXPERIENCE_LEVELS)
-    job_id = job_store.create_job({
-        "employer_id": employer["id"],
-        "is_demo": False,
-        "title": title,
-        "company": company["name"],
-        "company_initials": company["initials"],
-        "company_color": company["color"],
-        "location": (v.clean_text(payload.get("location"), 160) or "Remote"),
-        "type": pick("type", data.JOB_TYPES),
-        "mode": pick("mode", data.WORK_MODES),
-        "experience": experience,
-        "industry": pick("industry", data.INDUSTRIES),
-        "salary_min": salary_min,
-        "salary_max": salary_max,
-        "tags": [t.strip()[:40] for t in str(payload.get("skills", "")).split(",") if t.strip()][:6] or ["General"],
-        "closing_date": closing,
-        "featured": False,
-        "urgent": False,
-        "status": "Draft",
-        "views": 0,
-        "about_role": (str(payload.get("description") or "").strip() or "Description coming soon.")[:5000],
-        "responsibilities": ["Deliver against role objectives", "Work closely with the team"],
-        "requirements": [f"Experience level: {experience}"],
-        "benefits": ["Flexible working arrangements"],
-        "about_company": f"{company['name']} is hiring through JOBFLEX.",
-    })
-    return jsonify({"ok": True, "job_id": job_id})
+    payload = request.get_json(silent=True) or {}
+    # The same rules as a bulk upload: nothing the employer left out is filled in for them.
+    job, issues = excel_service.normalize_job(payload)
+    if issues:
+        return jsonify({"ok": False, "error": " ".join(issues), "issues": issues}), 400
+    return jsonify({"ok": True, "job_id": job_store.create_job(
+        job_store.draft_row(current_employer(), current_company(), job))})
 
 
 @app.post("/api/checkout")
@@ -663,7 +660,9 @@ def api_checkout():
     if payments.enabled():
         # Real payments are on: a job can only go live after Stripe confirms payment (payments.fulfill).
         return jsonify({"ok": False, "error": "Payment required.", "stripe": True}), 402
-    payload = request.json or {}
+    if not payments.free_publishing():
+        return jsonify({"ok": False, "error": payments.UNAVAILABLE}), 503
+    payload = request.get_json(silent=True) or {}
     employer = current_employer()
     package = data.STANDARD_PACKAGE
     try:
@@ -671,20 +670,65 @@ def api_checkout():
     except (TypeError, ValueError):
         wanted = 0
     job = job_store.get_job(wanted) if wanted else job_store.latest_draft(employer)
-    if not job or job.get("employer_id") != employer["id"] or job.get("status") != "Draft":
+    if not job or job.get("employer_id") != employer["id"] or job.get("status") not in payments.PAYABLE:
         return jsonify({"ok": False, "error": "No draft job to publish."}), 404
-    job_store.update_job(job["id"], status="Approved", package=package["id"], featured=False, urgent=False)
-    job_store.record_order(employer["id"], job["id"], package)
+    payments.publish_paid_jobs(employer["id"], [job["id"]], package)
     return jsonify({"ok": True, "job_id": job["id"]})
 
 
 @app.post("/api/applicants/<int:candidate_id>/stage")
 @employer_required
 def api_move_stage(candidate_id):
-    new_stage = (request.json or {}).get("stage")
-    if job_store.move_stage(current_employer(), candidate_id, new_stage):
-        return jsonify({"ok": True, "stage": new_stage})
-    return jsonify({"ok": False}), 404
+    payload = request.get_json(silent=True) or {}
+    stage, details, extra = payload.get("stage"), {}, ""
+    if stage == "Interview":
+        when, error = _interview_time(payload.get("interview_at"))
+        if error:
+            return jsonify({"ok": False, "error": error}), 400
+        details = {"interview_at": when.isoformat() if when else None,
+                   "interview_details": _long_text(payload.get("interview_details"), 1000)}
+        extra = f"Time: {_time_label(when, payload.get('timezone'))}." if when else "The time is still to be confirmed."
+    elif stage == "Rejected":
+        details = {"feedback": _long_text(payload.get("feedback"), 1000)}
+        extra = "The employer left feedback for you." if details["feedback"] else ""
+    try:
+        before = job_store.move_stage(current_employer(), candidate_id, stage, **details)
+    except Exception as exc:
+        app.logger.error("Applicant %s not moved (%s). Has supabase/migration_008 been run?", candidate_id,
+                         type(exc).__name__)
+        return jsonify({"ok": False, "error": "This could not be saved right now. Please try again later."}), 503
+    if not before:
+        return jsonify({"ok": False, "error": "Applicant not found."}), 404
+    changed = any((before.get(k) or "") != (value or "") for k, value in details.items())
+    if before.get("stage") != stage or changed:
+        inbox.stage_changed(before, data.get_job(before["job_id"]), stage, extra)
+    return jsonify({"ok": True, "stage": stage, **details})
+
+
+def _long_text(value, limit):
+    return str(value or "").replace("\r\n", "\n").strip()[:limit]
+
+
+def _interview_time(value):
+    """(time or None, error). The browser sends the chosen local time as UTC."""
+    if not value:
+        return None, None
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None, "Enter a valid interview date and time."
+    if not timedelta(0) < when - datetime.now(timezone.utc) < timedelta(days=366):
+        return None, "The interview must be in the future, within one year."
+    return when, None
+
+
+def _time_label(when, zone_name):
+    """For emails, in the employer's time zone. Pages show the reader's own local time."""
+    try:
+        local, name = when.astimezone(ZoneInfo(str(zone_name)[:60])), str(zone_name)[:60]
+    except Exception:                       # unknown zone, or no time zone data on this computer
+        local, name = when, "UTC"
+    return f"{local:%A} {local.day} {local:%B %Y, %H:%M} ({name})"
 
 
 @app.get("/employer/applicants/<int:application_id>/cv")
@@ -710,6 +754,9 @@ def api_moderate(job_id):
     if not job:
         return jsonify({"ok": False}), 404
     mapping = {"approve": "Approved", "reject": "Rejected", "review": "Review", "suspend": "Suspended"}
+    if action == "approve" and job["status"] in (job_store.EXPIRED, "Draft"):
+        return jsonify({"ok": False, "error": "This job's paid time is over or not paid yet. The employer has to pay "
+                                              "for it before it can go live."}), 409
     if action in mapping:
         job_store.update_job(job_id, status=mapping[action])
         return jsonify({"ok": True, "status": mapping[action]})
@@ -784,7 +831,7 @@ def api_bulk_upload_jobs():
     jobs_list = payload.get("jobs")
     if not isinstance(jobs_list, list) or not jobs_list:
         return jsonify({"ok": False, "error": "No jobs provided for upload."}), 400
-    res = job_store.bulk_create_jobs(current_employer(), current_company(), jobs_list, default_status="Draft")
+    res = job_store.bulk_create_jobs(current_employer(), current_company(), jobs_list)
     if res.get("ok"):
         res["unit_price"] = data.JOB_POST_PRICE
         res["currency"] = data.JOB_POST_CURRENCY

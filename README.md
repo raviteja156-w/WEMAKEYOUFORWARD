@@ -51,17 +51,15 @@ Job seekers have the same production-style auth as employers, using the same loo
 | `/seeker/profile` | My Profile: Basic info, Education, Skills & interests, Work experience, Additional details |
 | `/seeker/applications` | My Applications: status (Applied / Shortlisted / Interview / Rejected), update progress, remove |
 | `/seeker/resume` | Resume Builder: 3 templates, live preview, Download PDF (browser print → Save as PDF) |
-| `/seeker/matches` · `/seeker/upgrade` | All matches (Premium) · Upgrade Plan |
+| `/seeker/matches` | All matches (JOBFLEX is free for job seekers) |
 
 How it works
 - **Profile completion** is weighted: Basic 25, Education 20, Skills 25, Experience 20, Additional 10.
 - **Matching engine** (`matching.py`) scores each live job 0-99 from skills (60), role/title fit (25),
-  location (7), work mode (4) and job type (4), using the profile *and* resume text. Free plan shows the
-  top 3; Premium shows everything above 40%.
+  location (7), work mode (4) and job type (4), using the profile *and* resume text. Every
+  seeker sees all matches from 40%.
 - **Applying** stores the application per user and also adds the person to the employer's applicant
   board as "New" (in-memory, like the jobs).
-- **Upgrade Plan** is a demo switch (no payment is taken). Set `NEXORA_DEMO_UPGRADE=0` to disable it
-  until real payments exist.
 
 `flask --app app seed-demo` now creates both demo accounts (employer + `jordan@jobflex-demo.com.au`).
 
@@ -99,7 +97,7 @@ nexora/
 ├── app.py                  Flask routes + mock-state API endpoints
 ├── employer_auth.py        Employer register/login/setup/reset/Google (blueprint)
 ├── seeker_auth.py          Seeker register/login/reset/Google (blueprint)
-├── seeker_portal.py        Profile, applications, resume, matches, upgrade + JSON APIs
+├── seeker_portal.py        Profile, applications, resume, matches + JSON APIs
 ├── seeker_store.py         Seeker data access, profile completion, resume status
 ├── matching.py             Job Matching Engine (pure functions)
 ├── auth_common.py          Shared CSRF / rate-limit / reset-token / Google helpers
@@ -136,7 +134,7 @@ python app.py
 
 4. Open the local URL printed in the terminal (commonly `http://127.0.0.1:5000`).
 
-Job seekers can register or log in at `/seeker/register` and `/seeker/login`. Successful registration/login redirects to `/dashboard/seeker`. The seeker dashboard includes profile completion, resume status, application overview, up to three recommended jobs, locked premium matches, quick links, recent applications, and saved jobs.
+Job seekers can register or log in at `/seeker/register` and `/seeker/login`. Successful registration/login redirects to `/dashboard/seeker`. The seeker dashboard includes profile completion, resume status, application overview, recommended jobs, quick links, recent applications, and saved jobs.
 
 ## Supabase-only database setup
 
