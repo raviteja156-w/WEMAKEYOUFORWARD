@@ -2,13 +2,25 @@
 {% from "_art.html" import hero_bg, hero_mobile with context %}
 {% block title %}Employer Overview — JOBFLEX{% endblock %}
 
-{% macro status_chip(status) %}
-  {% if status == 'Approved' %}<span class="chip chip-mint">Live</span>
+{% macro status_chip(job) %}
+  {% set status = job.status %}
+  {% if job.ended %}<span class="chip chip-amber">Ended</span>
+  {% elif status == 'Approved' %}<span class="chip chip-mint">Live</span>
   {% elif status == 'Paused' %}<span class="chip chip-amber">Paused</span>
   {% elif status == 'Closed' %}<span class="chip chip-grey">Closed</span>
   {% elif status == 'Pending' %}<span class="chip chip-amber">In review</span>
   {% elif status == 'Draft' %}<span class="chip chip-grey">Draft</span>
   {% else %}<span class="chip chip-rose">{{ status }}</span>{% endif %}
+{% endmacro %}
+
+{# When the paid days end, and the button to pay for more time #}
+{% macro paid_time(job) %}
+  {% if job.status == 'Approved' and job.live_until %}
+  <p class="text-[11px] text-cream/55 mt-1">{{ 'Ended' if job.ended else 'Online until' }} {{ job.live_until|nice_date }}</p>
+  {% endif %}
+  {% if job.status == 'Draft' or (job.status == 'Approved' and job.days_left is not none and job.days_left <= 7) %}
+  {% if job.employer_id %}<a href="{{ url_for('checkout', job_id=job.id) }}" class="nx-link text-xs" data-renew="{{ job.id }}">{{ 'Pay & publish' if job.status == 'Draft' else 'Renew' }} <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i></a>{% endif %}
+  {% endif %}
 {% endmacro %}
 
 {% macro stage_chip(stage) %}
@@ -115,7 +127,7 @@
         {% elif active_jobs == 0 %}
           {% set m_icon, m_title, m_text, m_cta, m_href = 'rocket', 'Get a role live', 'None of your jobs are live right now. Publish or reopen one to start receiving applications.', 'Post a job', url_for('post_job') %}
         {% else %}
-          {% set m_icon, m_title, m_text, m_cta, m_href = 'trending-up', 'Post more roles', 'Each job post is A$29 AUD. Use Bulk Upload to post many at once.', 'View pricing', url_for('pricing') %}
+          {% set m_icon, m_title, m_text, m_cta, m_href = 'trending-up', 'Post more roles', 'Each job post is A$' ~ job_price|money ~ ' AUD. Use Bulk Upload to post many at once.', 'View pricing', url_for('pricing') %}
         {% endif %}
         <div class="flex items-start gap-3">
           <span class="w-9 h-9 rounded-xl bg-mint/15 text-mint inline-flex items-center justify-center shrink-0"><i data-lucide="{{ m_icon }}" class="w-4 h-4"></i></span>
@@ -153,11 +165,11 @@
         </a>
         {% endfor %}
       </div>
-      <a href="{{ url_for('pricing') }}" class="mt-4 flex items-center gap-3 p-3 rounded-xl border border-amber/25 bg-amber/[0.06] hover:bg-amber/10">
+      {% if job_plans|selectattr('featured')|list %}<a href="{{ url_for('pricing') }}" class="mt-4 flex items-center gap-3 p-3 rounded-xl border border-amber/25 bg-amber/[0.06] hover:bg-amber/10">
         <span class="w-9 h-9 rounded-xl inline-flex items-center justify-center bg-amber/15 text-amber shrink-0"><i data-lucide="sparkles" class="w-4 h-4"></i></span>
         <span class="text-xs text-cream/75 flex-1"><b class="text-white">Featured listings</b> get seen first by matching candidates.</span>
         <i data-lucide="chevron-right" class="w-4 h-4 text-amber"></i>
-      </a>
+      </a>{% endif %}
     </section>
   </div>
 
@@ -187,7 +199,7 @@
               <a href="{{ url_for('job_details', job_id=job.id) }}" class="font-semibold text-white hover:text-mint">{{ job.title }}</a>
               <p class="text-xs text-cream/45 mt-0.5">{{ job.location }} · {{ job.type }}</p>
             </td>
-            <td>{{ status_chip(job.status) }}</td>
+            <td>{{ status_chip(job) }}{{ paid_time(job) }}</td>
             <td>
               <span class="text-white font-semibold">{{ job.views or 0 }}</span>
             </td>
@@ -210,8 +222,9 @@
         <div id="job-card-{{ job.id }}" class="border border-white/10 bg-white/[0.03] rounded-xl p-4" {% if loop.index > 5 %}data-extra-job style="display:none"{% endif %}>
           <div class="flex items-center justify-between gap-3 mb-2">
             <a href="{{ url_for('job_details', job_id=job.id) }}" class="font-semibold text-white text-sm">{{ job.title }}</a>
-            {{ status_chip(job.status) }}
+            {{ status_chip(job) }}
           </div>
+          {{ paid_time(job) }}
           <div class="flex items-center justify-between gap-3 text-xs text-cream/55 pt-2 border-t border-white/5">
             <div class="flex gap-3"><span>{{ job.views or 0 }} views</span><span>{{ job.applications_count or 0 }} apps</span></div>
             <button type="button" class="text-rose/80 hover:text-rose flex items-center gap-1 text-xs" onclick="confirmDeleteJob({{ job.id }}, '{{ job.title|replace('\'', '\\\'') }}')"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete</button>
@@ -264,7 +277,7 @@
           <span class="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 inline-flex items-center justify-center"><i data-lucide="files" class="w-5 h-5"></i></span>
           <div>
             <h3 id="bulk-modal-title" class="font-display font-bold text-lg text-white">Bulk job upload</h3>
-            <p class="text-xs text-cream/55">Excel, CSV, Word, PDF or text &middot; up to {{ max_bulk_jobs }} jobs &middot; A${{ job_price }} AUD per job</p>
+            <p class="text-xs text-cream/55">Excel, CSV, Word, PDF or text &middot; up to {{ max_bulk_jobs }} jobs &middot; from A${{ (job_plans|map(attribute="price")|min if job_plans else job_price)|money }} AUD per job</p>
           </div>
         </div>
         <button type="button" onclick="closeBulkModal()" aria-label="Close" class="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 text-cream/70 hover:text-white inline-flex items-center justify-center transition-colors">
@@ -292,7 +305,7 @@
             </div>
             <label class="flex items-start gap-2 mt-4 text-xs text-cream/80 cursor-pointer">
               <input type="checkbox" id="bulk-ack" class="mt-0.5 accent-emerald-500">
-              <span>I have prepared my jobs using the field names above, and I understand each job costs <strong class="text-white">A${{ job_price }} AUD</strong> (e.g. 10 jobs = A${{ job_price * 10 }} AUD).</span>
+              <span>I have prepared my jobs using the field names above, and I understand each job costs <strong class="text-white">A${{ job_price|money }} AUD</strong> (e.g. 10 jobs = A${{ (job_price * 10)|money }} AUD){% if job_plans|length > 1 %}, or the price of the other job post I choose at the end{% endif %}.</span>
             </label>
           </div>
 
@@ -329,7 +342,11 @@
 
           <div class="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-4 flex items-center justify-between gap-4 flex-wrap">
             <div class="text-sm text-cream/80">
-              <span id="bulk-count">0</span> jobs &times; A${{ job_price }} =
+              {% if job_plans|length > 1 %}<label class="block text-xs text-cream/60 mb-2">Job post
+                <select id="bulk-plan" class="ml-1 text-xs rounded-lg px-2 py-1.5 bg-[#0D153B] text-white border border-white/20">
+                  {% for p in job_plans %}<option value="{{ p.id }}" {{ 'selected' if p.id == job_plan.id }}>{{ p.name }}: A${{ p.price|money }}, {{ p.days|period }}</option>{% endfor %}
+                </select></label>{% endif %}
+              <span id="bulk-count">0</span> jobs &times; <span id="bulk-unit">A${{ job_price|money }}</span> =
               <strong class="text-white text-lg font-display" id="bulk-total">A$0</strong> <span class="text-xs text-cream/50">AUD</span>
               <p class="text-xs text-rose mt-1" id="bulk-issue-count" style="display:none"></p>
             </div>
@@ -587,7 +604,9 @@
       if (issues.length) bad += 1;
     });
     const n = parsedJobsList.length;
-    const total = Math.round(n * BULK.unit_price * 100) / 100;
+    const plan = bulkPlan();
+    const total = Math.round(n * plan.price * 100) / 100;
+    document.getElementById('bulk-unit').textContent = money(plan.price);
     document.getElementById('bulk-count').textContent = n;
     document.getElementById('bulk-total').textContent = money(total);
     document.getElementById('btn-confirm-label').textContent = BULK.stripe ? `Confirm & pay ${money(total)} AUD` : `Confirm & publish ${n} job${n === 1 ? '' : 's'}`;
@@ -597,6 +616,13 @@
     confirmBtn.disabled = !(n > 0 && bad === 0 && confirmAck.checked);
   }
   confirmAck.addEventListener('change', () => refreshSummary());
+  document.getElementById('bulk-plan')?.addEventListener('change', () => refreshSummary());
+
+  // The price here is only shown: the server reads the real one when it creates the payment.
+  function bulkPlan() {
+    const id = document.getElementById('bulk-plan')?.value;
+    return BULK.plans.find((p) => p.id === id) || { id: null, price: BULK.unit_price };
+  }
 
   async function postJSON(url, body) {
     const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF }, body: JSON.stringify(body) });
@@ -609,7 +635,7 @@
     const label = document.getElementById('btn-confirm-label');
     label.textContent = 'Saving jobs…';
     try {
-      const [, saved] = await postJSON('/api/employer/jobs/bulk-upload', { jobs: parsedJobsList });
+      const [, saved] = await postJSON('/api/employer/jobs/bulk-upload', { jobs: parsedJobsList, package: bulkPlan().id });
       if (!saved.ok) {
         if (saved.invalid) {
           const map = {};
@@ -619,7 +645,7 @@
         throw new Error(saved.error || 'Could not save the jobs.');
       }
       label.textContent = BULK.stripe ? 'Opening secure payment…' : 'Publishing…';
-      const [, paid] = await postJSON('/api/payments/bulk-checkout', { job_ids: saved.created_ids });
+      const [, paid] = await postJSON('/api/payments/bulk-checkout', { job_ids: saved.created_ids, package: bulkPlan().id });
       if (!paid.ok) throw new Error(paid.error || 'Payment could not be started.');
       if (paid.stripe && paid.url) { window.location.assign(paid.url); return; }
       document.getElementById('bulk-step-preview').style.display = 'none';

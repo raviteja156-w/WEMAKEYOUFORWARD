@@ -143,7 +143,7 @@
       <button type="button" data-plan-prev class="nx-plan-arrow -left-2" aria-label="Previous plan"><i data-lucide="chevron-left" class="w-3.5 h-3.5"></i></button>
       <button type="button" data-plan-next class="nx-plan-arrow -right-2" aria-label="Next plan"><i data-lucide="chevron-right" class="w-3.5 h-3.5"></i></button>
       <div class="nx-plan-inner">
-        <div class="nx-plan-slide" data-plan-slide>
+        <div class="nx-plan-slide {{ 'is-active' if not seeker_plans }}" data-plan-slide>
           <div class="flex items-start justify-between gap-2">
             <div>
               <span class="nx-plan-tag text-mint bg-mint/15">🌱 Free Plan</span>
@@ -153,33 +153,25 @@
           </div>
           <ul class="nx-plan-list"><li>Top job recommendations</li><li>Basic resume builder</li><li>Unlimited applications</li></ul>
         </div>
-        <div class="nx-plan-slide is-active" data-plan-slide>
+        {% for p in seeker_plans %}
+        <div class="nx-plan-slide {{ 'is-active' if loop.first }}" data-plan-slide data-price-plan="{{ p.id }}">
           <div class="flex items-start justify-between gap-2">
             <div>
-              <span class="nx-plan-tag text-[#9DB8FF] bg-sky/20">⭐ Pro Plan</span>
-              <p class="font-display font-bold text-sm text-white mt-1.5">Boost Your Career</p>
-            </div>
-            <span class="nx-plan-art nx-rocket" aria-hidden="true">🚀</span>
-          </div>
-          <ul class="nx-plan-list"><li>Unlimited applications</li><li>AI resume analysis</li><li>Higher match accuracy</li></ul>
-        </div>
-        <div class="nx-plan-slide" data-plan-slide>
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <span class="nx-plan-tag text-amber bg-amber/15">👑 Premium</span>
-              <p class="font-display font-bold text-sm text-white mt-1.5">Fast-Track Hiring</p>
+              <span class="nx-plan-tag text-amber bg-amber/15">👑 {{ p.name }}</span>
+              <p class="font-display font-bold text-sm text-white mt-1.5">${{ p.price|money }} {{ currency_label }} · {{ 'one-time' if not p.days else p.days|period }}</p>
             </div>
             <span class="nx-plan-art" aria-hidden="true">💎</span>
           </div>
-          <ul class="nx-plan-list"><li>All job matches unlocked</li><li>Priority recruiter routing</li><li>Top applicant badge</li></ul>
+          <ul class="nx-plan-list">{% for f in p.features if not (f|split_soon)[1] %}{% if loop.index <= 3 %}<li>{{ f }}</li>{% endif %}{% endfor %}</ul>
         </div>
+        {% endfor %}
         <a href="{{ url_for('seeker.upgrade') }}" class="btn btn-sm w-full justify-center mt-3 nx-btn-glow">View Plans <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i></a>
       </div>
     </div>
     <div class="flex items-center justify-center gap-1.5 mt-3" data-plan-dots>
       <button type="button" class="nx-plan-dot" aria-label="Free plan"></button>
-      <button type="button" class="nx-plan-dot is-active" aria-label="Pro plan"></button>
-      <button type="button" class="nx-plan-dot" aria-label="Premium plan"></button>
+      {% for p in seeker_plans %}<button type="button" class="nx-plan-dot {{ 'is-active' if loop.first }}" aria-label="{{ p.name }}"></button>
+      {% endfor %}
     </div>
   </div>
 
@@ -204,7 +196,7 @@
     <span class="nx-premium-crown"><i data-lucide="rocket" class="w-4 h-4"></i></span>
     <span class="min-w-0 flex-1">
       <span class="block font-display font-bold text-sm text-white">Post many jobs at once</span>
-      <span class="block text-[11px] text-cream/60 leading-snug">A$29 AUD per job. Bulk upload from Excel, Word or PDF.</span>
+      <span class="block text-[11px] text-cream/60 leading-snug">{% if job_plans %}{{ "From " if job_plans|length > 1 }}A${{ job_plans|map(attribute="price")|min|money }} AUD per job. {% endif %}Bulk upload from Excel, Word or PDF.</span>
     </span>
     <i data-lucide="chevron-right" class="w-4 h-4 text-cream/40 shrink-0"></i>
   </a>
@@ -360,6 +352,10 @@
 
 <!-- ==================== PAGE CONTENT ==================== -->
 <main id="main-content" class="nx-main">
+  {% set bar_text = announcement() %}
+  {% if bar_text %}
+  <div class="bg-indigo text-white text-sm font-medium text-center px-5 py-2.5 break-words" role="status" data-announcement>{{ bar_text }}</div>
+  {% endif %}
   {% block content %}{% endblock %}
 </main>
 
@@ -378,8 +374,8 @@
   <div class="max-w-7xl mx-auto px-5 md:px-8 py-12 grid grid-cols-2 md:grid-cols-5 gap-8">
     <div class="col-span-2">
       <div class="mb-3">{{ brand('foot') }}</div>
-      <p class="text-sm text-cream/70 max-w-xs font-semibold tracking-wide">Your next career awaits.</p>
-      <p class="text-sm text-cream/50 max-w-xs mt-1">Find work that moves you forward. A worldwide employment marketplace connecting job seekers and employers.</p>
+      <p class="text-sm text-cream/70 max-w-xs font-semibold tracking-wide">{{ contact_text.footer_title }}</p>
+      <p class="text-sm text-cream/50 max-w-xs mt-1">{{ contact_text.footer_text }}</p>
       <div class="flex items-center gap-2 mt-4">
         <span class="icon-badge icon-badge-indigo w-8 h-8" aria-label="LinkedIn"><i data-lucide="linkedin" class="w-4 h-4"></i></span>
         <span class="icon-badge icon-badge-mint w-8 h-8" aria-label="Instagram"><i data-lucide="instagram" class="w-4 h-4"></i></span>
@@ -410,7 +406,7 @@
       </ul>
     </div>
   </div>
-  <div class="border-t border-white/10 py-5 text-center text-xs text-cream/35">© 2026 JOBFLEX PTY LTD (ACN 704 224 877). All rights reserved.</div>
+  <div class="border-t border-white/10 py-5 text-center text-xs text-cream/35">© 2026 {{ contact_text.company }} (ACN {{ contact_text.acn }}). All rights reserved.</div>
 </footer>
 {% endif %}
 {% endblock %}

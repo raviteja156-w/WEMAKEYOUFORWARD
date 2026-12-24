@@ -1,0 +1,41 @@
+{% extends "admin_manage/_page.html" %}
+{% import "admin_manage/_ui.html" as ui %}
+{% block page_title %}{{ 'Edit job' if job.id else 'Add a job' }}{% endblock %}
+{% block intro %}{% if job.id %}Job no. {{ job.id }}{% else %}No payment is taken for jobs you add here.{% endif %}{% endblock %}
+{% block top_action %}<a href="{{ admin_base }}/jobs" class="btn btn-outline">Back to jobs</a>{% endblock %}
+{% block manage %}
+<form class="card p-6 md:p-8 space-y-6" data-admin-form="/api/admin/jobs{% if job.id %}/{{ job.id }}{% endif %}">
+  <div class="grid sm:grid-cols-2 gap-4">
+    {{ ui.input('title', 'title', 'Job title', job.title, extra='required maxlength="120"') }}
+    {{ ui.input('location', 'location', 'Location', job.location, extra='required maxlength="160" placeholder="Sydney, New South Wales, Australia"') }}
+    <div>{{ ui.label('employer_id', 'Employer account') }}
+      <select id="employer_id" name="employer_id" class="{{ ui.box }}" data-fills="company">
+        <option value="">No account (only you manage it)</option>
+        {% for id, shown, name in employers %}<option value="{{ id }}" data-fill="{{ name }}"{{ ' selected' if id == job.employer_id }}>{{ shown }}</option>{% endfor %}
+      </select></div>
+    {{ ui.input('company', 'company', 'Company name', job.company, extra='required maxlength="120"') }}
+    {% for name, text, options in [('type', 'Job type', job_types), ('mode', 'Work mode', work_modes), ('experience', 'Experience', levels), ('industry', 'Industry', industries)] %}
+    <div>{{ ui.label(name, text) }}<select id="{{ name }}" name="{{ name }}" class="{{ ui.box }}">
+      {% for o in options %}<option{{ ' selected' if o == job[name] }}>{{ o }}</option>{% endfor %}
+      {% if job[name] and job[name] not in options %}<option selected>{{ job[name] }}</option>{% endif %}
+    </select></div>
+    {% endfor %}
+    {{ ui.input('salary_min', 'salary_min', 'Lowest salary', job.salary_min or 0, 'number', 'per year', 'min="0"') }}
+    {{ ui.input('salary_max', 'salary_max', 'Highest salary', job.salary_max or 0, 'number', 'per year', 'min="0"') }}
+  </div>
+  <div class="grid sm:grid-cols-3 gap-4">
+    {{ ui.select('status', 'status', 'Status', statuses.items()|list, job.status or 'Approved') }}
+    {{ ui.input('live_until', 'live_until', 'Online until', job.live_until|date_input, 'date', 'empty = ' ~ default_days ~ ' days when live') }}
+    {{ ui.input('closing_date', 'closing_date', 'Applications close', (job.closing_date or '')|string|truncate(10, true, ''), 'date', 'can be empty') }}
+  </div>
+  <div class="flex flex-wrap gap-6">{{ ui.check('featured', 'featured', 'Featured', job.featured) }}{{ ui.check('urgent', 'urgent', 'Urgent', job.urgent) }}</div>
+  {{ ui.area('about_role', 'about_role', 'About the role', job.about_role, 6) }}
+  {{ ui.area('responsibilities', 'responsibilities', 'Responsibilities', (job.responsibilities or [])|join('\n'), 4, 'one per line') }}
+  {{ ui.area('requirements', 'requirements', 'Requirements', (job.requirements or [])|join('\n'), 4, 'one per line') }}
+  {{ ui.area('benefits', 'benefits', 'Benefits', (job.benefits or [])|join('\n'), 3, 'one per line') }}
+  {{ ui.input('tags', 'tags', 'Skills', (job.tags or [])|join(', '), hint='with commas between') }}
+  {{ ui.area('about_company', 'about_company', 'About the company', job.about_company, 3) }}
+  {{ ui.error() }}
+  <button class="btn btn-primary" type="submit">{{ 'Save job' if job.id else 'Add job' }}</button>
+</form>
+{% endblock %}

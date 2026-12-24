@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Job ad ended — JOBFLEX{% endblock %}
+{% block content %}
+<div class="max-w-lg mx-auto px-5 py-16 text-center">
+  <i data-lucide="calendar-x" class="w-10 h-10 text-grey mx-auto mb-4"></i>
+  <h1 class="font-display text-2xl font-bold text-navy mb-2">This job ad has ended</h1>
+  <p class="text-sm text-ink/60 mb-6">The employer is no longer taking applications here.</p>
+  <a href="{{ url_for('jobs') }}" class="btn btn-primary">See open jobs</a>
+  {% if similar %}
+  <div class="card p-6 mt-10 text-left">
+    <h2 class="font-display font-semibold text-navy text-sm mb-3">Similar open jobs</h2>
+    <div class="flex flex-col gap-3">
+      {% for s in similar %}
+      <a href="{{ url_for('job_details', job_id=s.id) }}" class="block">
+        <p class="text-sm font-medium text-navy hover:text-indigo truncate">{{ s.title }}</p>
+        <p class="text-xs text-ink/50">{{ s.company }} · {{ s.location }}</p>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

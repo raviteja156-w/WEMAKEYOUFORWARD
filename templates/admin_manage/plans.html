@@ -1,0 +1,55 @@
+{% extends "admin_manage/_page.html" %}
+{% import "admin_manage/_ui.html" as ui %}
+{% block page_title %}Plans and end dates{% endblock %}
+{% block intro %}Nothing renews by itself. At the end date the customer has to pay again.{% endblock %}
+{% macro due(r) %}<span class="chip whitespace-nowrap chip-{{ r.colour }}">{{ r.state_label }}</span>{% endmacro %}
+{% macro ends(r) %}{% if r.until %}{{ r.until|nice_date }}{% if r.days_left %} <span class="text-xs text-ink/60">({{ r.days_left }} day{{ '' if r.days_left == 1 else 's' }} left)</span>{% endif %}{% else %}Paid once, no end date{% endif %}{% endmacro %}
+{% macro table(rows, first, links) %}
+<div class="card p-0 overflow-hidden mb-8">
+  <table class="nx-table nx-table-desktop w-full">
+    <thead><tr><th>{{ first }}</th><th>Plan</th><th>Start</th><th>Pay again by</th><th></th><th></th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr>
+        <td><span class="font-semibold text-navy">{{ r.title or r.who }}</span><br><span class="text-xs text-ink/60">{% if r.title %}{{ r.who }}{% if r.email %} · {% endif %}{% endif %}{% if r.email != r.who %}{{ r.email }}{% endif %}</span></td>
+        <td>{{ r.plan }}</td><td class="whitespace-nowrap">{{ r.since|nice_date or '—' }}</td><td>{{ ends(r) }}</td><td>{{ due(r) }}</td>
+        <td class="text-right">{% if links %}<a class="btn btn-outline btn-sm" href="{{ links }}{{ r.id }}">Change</a>{% endif %}</td>
+      </tr>{% endfor %}
+    </tbody>
+  </table>
+  <ul class="nx-table-mobile">{% for r in rows %}
+    <li class="p-4 border-b border-grey-line space-y-1">
+      <div class="flex items-center justify-between gap-3"><span class="font-semibold text-navy break-words">{{ r.title or r.who }}</span>{{ due(r) }}</div>
+      <p class="text-xs text-ink/60 break-words">{% if r.title %}{{ r.who }} · {% endif %}{{ r.plan }}</p>
+      <p class="text-sm text-navy">{{ ends(r) }}</p>
+      {% if links %}<a class="text-sm font-semibold text-indigo underline" href="{{ links }}{{ r.id }}">Change</a>{% endif %}
+    </li>{% endfor %}
+  </ul>
+  {% if not rows %}<p class="p-8 text-center text-sm text-ink/60">Nothing here.</p>{% endif %}
+</div>
+{% endmacro %}
+{% block manage %}
+{% if can('users.manage') %}
+<div class="card p-5 mb-6">
+  {% if person %}
+  <form data-admin-form="/api/admin/seekers/{{ person.id }}/plan" class="grid sm:grid-cols-3 gap-4 items-end">
+    <p class="sm:col-span-3 text-sm text-ink/70">Plan of <strong class="text-navy break-words">{{ person.full_name or person.email }}</strong></p>
+    {{ ui.select('plan', 'plan', 'Plan', [('free', 'Free'), ('premium', 'Premium')], person.plan) }}
+    {{ ui.input('until', 'until', 'Last day', person.plan_until|date_input, 'date', 'empty = no end date') }}
+    <button class="btn btn-primary" type="submit">Save plan</button>
+    <div class="sm:col-span-3">{{ ui.error() }}<p class="text-xs text-ink/60">This does not take or return money.</p></div>
+  </form>
+  {% else %}
+  <form method="post" action="{{ admin_base }}/find-seeker" class="flex flex-wrap items-end gap-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="to" value="plans">
+    <div class="flex-1 min-w-0">{{ ui.input('email', 'email', "Change a job seeker's plan", '', 'email', 'type their email address', 'required') }}</div>
+    <button class="btn btn-outline" type="submit">Find</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+{{ ui.tabs(filters, which, counts) }}
+<h2 class="font-display font-semibold text-lg text-cream mb-3">Employers: job ads</h2>
+{{ table(jobs, 'Job ad', admin_base ~ '/jobs/' if can('jobs.edit') else '') }}
+<h2 class="font-display font-semibold text-lg text-cream mb-3">Job seekers: Premium</h2>
+{{ table(people, 'Job seeker', '?seeker=' if can('users.manage') else '') }}
+{% endblock %}

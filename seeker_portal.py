@@ -15,7 +15,9 @@ import cv_files
 import data
 import geo
 import groq_service
+import job_store
 import matching
+import price_plans
 import seeker_store as store
 import validators as v
 from seeker_auth import bp, current_seeker, seeker_required
@@ -330,7 +332,7 @@ def upgrade():
     ctx = portal_context()
     import payments
     return render_template("seeker/upgrade.html", **ctx, demo_enabled=_demo_upgrades_enabled() or payments.enabled(),
-                           free_limit=matching.FREE_PLAN_LIMIT, premium_price=payments.premium_price(),
+                           free_limit=matching.FREE_PLAN_LIMIT,
                            cancelled=request.args.get("cancelled") == "1")
 
 
@@ -342,24 +344,35 @@ def upgrade_post():
     if plan not in store.PLANS:
         return redirect(url_for("seeker.upgrade"))
     import payments
-    if plan == "premium" and payments.enabled():
+    if plan == "free":
+        store.set_free(row["id"])
+        flash("You're back on the Free plan.", "success")
+        return redirect(url_for("seeker.upgrade"))
+    if row.get("plan") == "premium" and not row.get("plan_until"):
+        return redirect(url_for("seeker.matches"))          # already Premium without an end date: nothing to buy
+    try:
+        chosen = price_plans.seeker_plan(request.form.get("plan_id"), fresh=True)
+    except price_plans.PricesUnavailable:
+        flash("Prices can't be loaded right now. Please try again shortly.", "error")
+        return redirect(url_for("seeker.upgrade"))
+    if not chosen:
+        flash("This plan is no longer available. Please choose again.", "error")
+        return redirect(url_for("seeker.upgrade"))
+    if payments.enabled():
         # Real payment: send the seeker to Stripe Checkout. The plan is switched only after Stripe confirms payment.
-        if row.get("plan") == "premium":
-            return redirect(url_for("seeker.matches"))
         try:
-            cs = payments.create_premium_session(row)
+            cs = payments.create_premium_session(row, chosen)
         except Exception as exc:
             current_app.logger.error("Stripe Checkout could not be created (%s)", type(exc).__name__)
             flash("The payment service is unavailable right now. Please try again shortly.", "error")
             return redirect(url_for("seeker.upgrade"))
         return redirect(cs.url, code=303)
-    if plan == "premium" and not _demo_upgrades_enabled():
+    if not _demo_upgrades_enabled():
         flash("Online payments are coming soon.", "info")
         return redirect(url_for("seeker.upgrade"))
-    store.update_seeker(row["id"], plan=plan)
-    flash("You're on Premium. All your matching jobs are unlocked." if plan == "premium"
-          else "You're back on the Free plan.", "success")
-    return redirect(url_for("seeker.matches" if plan == "premium" else "seeker.upgrade"))
+    store.grant_premium(row["id"], chosen["name"], chosen["days"])
+    flash("You're on Premium. All your matching jobs are unlocked.", "success")
+    return redirect(url_for("seeker.matches"))
 
 
 # --------------------------------------------------------- Saved Roles --
@@ -634,7 +647,7 @@ def api_toggle_save(job_id):
 @seeker_required
 def api_apply(job_id):
     job = data.get_job(job_id)
-    if not job or job["status"] != "Approved":
+    if not job_store.is_live(job):
         return jsonify({"ok": False, "error": "This job is no longer open."}), 404
     row = current_seeker()
     note = ((request.get_json(silent=True) or {}).get("cover_note") or "").strip()[:1000]

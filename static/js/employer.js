@@ -69,8 +69,18 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
     updateStepper();
   }
 
-  // One flat fee per job post (AUD). The price on screen is display-only: the server sets the real amount.
-  function selectedPackage() { return 'standard'; }
+  // The price on screen is display-only: the browser sends the chosen id and the server sets the real amount.
+  function chosenPlan() { return form.querySelector('input[name=package]:checked'); }
+  function selectedPackage() { return chosenPlan() ? chosenPlan().value : null; }
+  function submitLabel() {
+    return submitBtn.dataset.stripe && chosenPlan() ? `Pay A$${chosenPlan().dataset.price} & Publish` : 'Publish Job';
+  }
+  function showPrice() {
+    const plan = chosenPlan(), total = document.getElementById('payment-total');
+    if (plan && total) total.textContent = `A$${plan.dataset.price} AUD`;
+    submitBtn.textContent = submitLabel();
+  }
+  form.querySelectorAll('input[name=package]').forEach((el) => el.addEventListener('change', showPrice));
 
   // Step 3: show what the employer entered so they can confirm it before paying.
   function fillReview() {
@@ -134,7 +144,7 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
       if (await window.jobflexPayAndPublish(selectedPackage(), created.job_id) === 'redirect') return;   // off to Stripe
     } catch (e) {
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Publish Job';
+      submitBtn.textContent = submitLabel();
       if (typeof showToast === 'function') showToast(e.message || 'Something went wrong.', { icon: 'alert-circle' }); else alert(e.message);
       return;
     }
@@ -143,6 +153,7 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
     if (window.lucide) lucide.createIcons();
   });
 
+  showPrice();
   showStep(1);
 })();
 

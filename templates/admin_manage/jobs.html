@@ -1,0 +1,41 @@
+{% extends "admin_manage/_page.html" %}
+{% import "admin_manage/_ui.html" as ui %}
+{% block page_title %}Jobs{% endblock %}
+{% block intro %}{{ total }} job{{ '' if total == 1 else 's' }}{% endblock %}
+{% block top_action %}<a href="{{ admin_base }}/jobs/new" class="btn btn-primary"><i data-lucide="plus" class="w-4 h-4"></i> Add a job</a>{% endblock %}
+{% macro actions(j) %}
+  <a class="btn btn-outline btn-sm" href="{{ admin_base }}/jobs/{{ j.id }}">Edit</a>
+  {% if can('jobs.delete') %}<button type="button" class="btn btn-outline btn-sm !text-rose" data-admin-post="/api/admin/jobs/{{ j.id }}/delete" data-confirm="Delete “{{ j.title }}” and all its applications? This cannot be undone.">Delete</button>{% endif %}
+{% endmacro %}
+{% block manage %}
+<form method="get" class="flex gap-3 mb-5" role="search">
+  <input type="hidden" name="show" value="{{ which }}">
+  <input type="search" name="q" value="{{ query }}" aria-label="Search jobs" placeholder="Title, company, place or number" class="{{ ui.box }}">
+  <button class="btn btn-outline" type="submit">Search</button>
+</form>
+{{ ui.tabs(filters, which, keep={'q': query}) }}
+<div class="card p-0 overflow-hidden">
+  <table class="nx-table nx-table-desktop w-full">
+    <thead><tr><th>No.</th><th>Job</th><th>Status</th><th>Online until</th><th>Applications</th><th></th></tr></thead>
+    <tbody>{% for j in rows %}{% set label, colour = state(j) %}
+      <tr>
+        <td class="text-ink/60">{{ j.id }}</td>
+        <td><span class="font-semibold text-navy">{{ j.title }}</span><br><span class="text-xs text-ink/60">{{ j.company }} · {{ j.location }}</span></td>
+        <td><span class="chip whitespace-nowrap chip-{{ colour }}">{{ label }}</span></td>
+        <td class="whitespace-nowrap">{{ j.live_until|nice_date or '—' }}</td>
+        <td>{% if can('applications.manage') %}<a class="text-indigo underline" href="{{ admin_base }}/applications?job={{ j.id }}">{{ j.applications_count }}</a>{% else %}{{ j.applications_count }}{% endif %}</td>
+        <td><div class="flex justify-end gap-2">{{ actions(j) }}</div></td>
+      </tr>{% endfor %}
+    </tbody>
+  </table>
+  <ul class="nx-table-mobile">{% for j in rows %}{% set label, colour = state(j) %}
+    <li class="p-4 border-b border-grey-line space-y-2">
+      <div class="flex items-start justify-between gap-3"><span class="font-semibold text-navy break-words">{{ j.title }}</span><span class="chip whitespace-nowrap chip-{{ colour }}">{{ label }}</span></div>
+      <p class="text-xs text-ink/60 break-words">No. {{ j.id }} · {{ j.company }} · {{ j.location }}{% if j.live_until %} · until {{ j.live_until|nice_date }}{% endif %}</p>
+      <div class="flex gap-2">{{ actions(j) }}</div>
+    </li>{% endfor %}
+  </ul>
+  {% if not rows %}<p class="p-8 text-center text-sm text-ink/60">No jobs found.</p>{% endif %}
+</div>
+{{ ui.pager(page, pages, {'show': which, 'q': query}) }}
+{% endblock %}

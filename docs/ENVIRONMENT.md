@@ -44,7 +44,7 @@ SMTP under Supabase -> Authentication -> Emails.
 | `WEB_CONCURRENCY` | `2` per CPU + 1 at most; `2` on a 1-CPU plan (default 4) | Recommended |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `true` (Azure installs `requirements.txt`) | **Yes on Azure** |
 | `JOBFLEX_DEMO_MODE` | empty. Never `1` on the live site | - |
-| `STRIPE_CURRENCY`, `JOB_POST_PRICE`, `SEEKER_PREMIUM_PRICE` | defaults `aud`, `29`, `19` | Optional |
+| `STRIPE_CURRENCY`, `JOB_POST_PRICE`, `SEEKER_PREMIUM_PRICE` | defaults `aud`, `29`, `19`. The two prices count only until the price is saved on the admin Prices page ([ADMIN_CONTROL.md](ADMIN_CONTROL.md)) | Optional |
 | `LOCATION_SCOPE` | `AU` or `WORLD`; an admin can change it later | Optional |
 | `ADMIN_ALLOWED_IPS` | only these addresses can open the admin pages | Optional |
 | `AUTH_RATE_LIMIT_PER_MINUTE`, `JOBS_CACHE_SECONDS`, `STATIC_MAX_AGE` | defaults `20`, `10`, `3600` | Optional |
@@ -62,7 +62,7 @@ No secrets. `AZURE_DEPLOY_ENABLED` (`true` switches deployment on), `AZURE_WEBAP
 
 ## One-time settings inside Supabase
 
-1. SQL Editor: run `supabase/migration_007_storage_and_shared_state.sql`.
+1. SQL Editor: run `supabase/migration_007_storage_and_shared_state.sql`. Then `supabase/migration_008_admin_control.sql`.
 2. Authentication -> URL Configuration: Site URL = `PUBLIC_BASE_URL`; Redirect URLs:
    `/seeker/reset`, `/employer/reset`, `/seeker/google/callback`, `/employer/google/callback` on that domain.
 3. Optional, safer against email scanners that open links: Authentication -> Emails -> Reset password, use

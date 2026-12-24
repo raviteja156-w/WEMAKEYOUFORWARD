@@ -9,6 +9,11 @@ import encryption as enc
 
 log = logging.getLogger(__name__)
 
+def schema_missing(exc):
+    """True when the error means "this table / column does not exist yet" (a supabase/migration file was not run)."""
+    return getattr(exc, "code", "") in ("PGRST204", "PGRST205", "42P01", "42703")
+
+
 BRAND_COLOURS = ["#5D4FE0", "#2DD9B8", "#0B1230", "#E0975D"]
 
 @lru_cache(maxsize=1)
@@ -82,10 +87,14 @@ def end_sessions(email):
 def get_company(employer_id):
     company = _one("companies", employer_id=employer_id)
     if not company: return None
-    words = [w for w in company["name"].split() if w[:1].isalnum()]
-    company["initials"] = "".join(w[0] for w in words[:2]).upper() or "?"
-    company["color"] = BRAND_COLOURS[zlib.crc32(company["name"].encode()) % len(BRAND_COLOURS)]
+    company["initials"], company["color"] = company_look(company["name"])
     return company
+
+def company_look(name):
+    """(initials, colour) of the small logo square shown for a company."""
+    words = [w for w in name.split() if w[:1].isalnum()]
+    return ("".join(w[0] for w in words[:2]).upper() or "?",
+            BRAND_COLOURS[zlib.crc32(name.encode()) % len(BRAND_COLOURS)])
 
 def save_company(employer_id, c):
     client = get_db()

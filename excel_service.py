@@ -23,6 +23,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 import data
+import price_plans
 
 MAX_FILE_BYTES = 5 * 1024 * 1024
 ALLOWED_EXTENSIONS = (".xlsx", ".csv", ".docx", ".pdf", ".txt")
@@ -271,7 +272,12 @@ def _finish(raw_jobs, max_jobs, source):
     ready = sum(1 for j in jobs if not j["issues"])
     return {"ok": True, "source": source, "valid_jobs": jobs, "errors": errors, "total_rows": len(raw_jobs),
             "parsed_count": len(jobs), "ready_count": ready,
-            "unit_price": data.JOB_POST_PRICE, "currency": data.JOB_POST_CURRENCY}
+            "unit_price": _job_price(), "currency": data.JOB_POST_CURRENCY}
+
+
+def _job_price():
+    plan = price_plans.job_plan() or data.STANDARD_PACKAGE
+    return plan["price"]
 
 
 def _fail(message):
@@ -528,7 +534,8 @@ def generate_job_template() -> io.BytesIO:
         info.append([field[0], "Required" if field[2] else "Optional", field[4]])
     info.append([])
     info.append([f"One job per row on the 'Jobs' sheet. Up to {data.MAX_BULK_JOBS} jobs per upload."])
-    info.append([f"Each job costs A${data.JOB_POST_PRICE} AUD. Example: 10 jobs = A${data.JOB_POST_PRICE * 10} AUD."])
+    info.append([f"Each job costs A${price_plans.money(_job_price())} AUD. "
+                 f"Example: 10 jobs = A${price_plans.money(_job_price() * 10)} AUD."])
     info.append(["Delete the two sample rows before uploading."])
     info.column_dimensions["A"].width = 22
     info.column_dimensions["B"].width = 12

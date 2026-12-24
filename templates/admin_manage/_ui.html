@@ -1,0 +1,43 @@
+{# Small shared pieces of the admin management pages. #}
+{% macro tabs(filters, which, counts=none, keep={}) %}
+<div class="flex flex-wrap gap-2 mb-5" role="group" aria-label="Filter">
+  {% for key, label in filters.items() %}
+  <a href="?{{ dict(keep, show=key)|urlencode }}" class="chip {{ 'chip-active' if key == which else 'chip-grey' }}"{% if key == which %} aria-current="true"{% endif %}>{{ label }}{% if counts %} · {{ counts[key] }}{% endif %}</a>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro pager(page, pages, keep) %}
+{% if pages > 1 %}
+<div class="flex items-center justify-between gap-3 mt-5 text-sm text-cream/60">
+  {% if page > 1 %}<a class="btn btn-outline btn-sm" href="?{{ dict(keep, page=page - 1)|urlencode }}">Newer</a>{% else %}<span></span>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn btn-outline btn-sm" href="?{{ dict(keep, page=page + 1)|urlencode }}">Older</a>{% else %}<span></span>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro label(for, text, hint='') %}<label for="{{ for }}" class="text-sm font-medium text-navy block mb-1.5">{{ text }}{% if hint %} <span class="text-ink/60 font-normal">({{ hint }})</span>{% endif %}</label>{% endmacro %}
+
+{% set box = 'w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo' %}
+
+{% macro input(id, name, text, value='', type='text', hint='', extra='') %}
+<div>{{ label(id, text, hint) }}<input id="{{ id }}" name="{{ name }}" type="{{ type }}" value="{{ value if value is not none else '' }}" class="{{ box }}" {{ extra|safe }}></div>
+{% endmacro %}
+
+{% macro area(id, name, text, value='', rows=4, hint='', extra='') %}
+<div>{{ label(id, text, hint) }}<textarea id="{{ id }}" name="{{ name }}" rows="{{ rows }}" class="{{ box }}" {{ extra|safe }}>{{ value or '' }}</textarea></div>
+{% endmacro %}
+
+{% macro select(id, name, text, options, value) %}
+<div>{{ label(id, text) }}<select id="{{ id }}" name="{{ name }}" class="{{ box }}">
+  {% for key, shown in options %}<option value="{{ key }}"{{ ' selected' if key == value }}>{{ shown }}</option>{% endfor %}
+  {% if value and value not in options|map('first')|list %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+</select></div>
+{% endmacro %}
+
+{% macro check(id, name, text, on) %}
+<label for="{{ id }}" class="flex items-center gap-2 text-sm font-medium text-navy cursor-pointer"><input id="{{ id }}" name="{{ name }}" type="checkbox" class="w-4 h-4"{{ ' checked' if on }}> {{ text }}</label>
+{% endmacro %}
+
+{% macro error() %}<p class="hidden text-sm font-medium text-rose" role="alert" data-form-error></p>{% endmacro %}

@@ -248,7 +248,7 @@ def test_cv_needs_login_and_refuses_other_websites(client):
 
 def _application(fake_db, employer_id):
     job = fake_db.table("jobs").insert({"employer_id": employer_id, "title": "T", "company": "C",
-                                        "status": "Published"}).execute().data[0]
+                                        "status": "Approved"}).execute().data[0]
     return fake_db.table("applications").insert({"seeker_id": 1, "job_id": job["id"]}).execute().data[0]["id"]
 
 
@@ -313,7 +313,7 @@ def test_short_ai_interview_plan_is_completed():
 # -------------------------------------------------- more than 1,000 rows --
 def test_all_jobs_are_listed_beyond_1000(fake_db):
     for i in range(1300):
-        fake_db.table("jobs").insert({"employer_id": 1, "title": f"J{i}", "company": "C", "status": "Published"}).execute()
+        fake_db.table("jobs").insert({"employer_id": 1, "title": f"J{i}", "company": "C", "status": "Approved"}).execute()
     rows = job_store._all_rows(lambda: fake_db.table("jobs").select("id").order("id"))
     assert len({r["id"] for r in rows}) == len(fake_db.rows["jobs"]) >= 1300
 

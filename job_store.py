@@ -11,7 +11,7 @@ from flask import g, has_app_context
 
 import auth_common
 import cv_files
-from db import get_db
+from db import get_db, schema_missing
 import encryption
 
 log = logging.getLogger(__name__)
@@ -24,7 +24,10 @@ DEMO_COMPANY = "Northlane Digital"   # seeded demo jobs from this company belong
 JOB_COLUMNS = ("employer_id", "is_demo", "title", "company", "company_initials", "company_color", "location",
                "type", "mode", "experience", "industry", "salary_min", "salary_max", "tags", "closing_date",
                "featured", "urgent", "status", "views", "about_role", "responsibilities", "requirements",
-               "benefits", "about_company", "package")
+               "benefits", "about_company", "package", "live_from", "live_until")
+PAID_TIME = ("live_from", "live_until")     # columns added by migration_008; until then ads have no end date
+DEFAULT_DAYS = 30                           # when an admin puts an ad online without a payment
+RENEW_WINDOW_DAYS = 7                       # an employer can pay for more time in the last week, or after the end
 
 
 def _now():
@@ -65,7 +68,31 @@ def _shape(row, counts):
     job["closing_date"] = str(job.get("closing_date") or "")
     job["featured"] = bool(job.get("featured"))
     job["urgent"] = bool(job.get("urgent"))
+    job["live_until"] = job.get("live_until") or None
+    job["days_left"] = _days_left(job["live_until"])
+    job["ended"] = job["status"] == "Approved" and job["days_left"] == 0
     return job
+
+
+def _days_left(live_until):
+    """Whole days until the end, rounded up (0 = ended). None = no end date."""
+    if not live_until:
+        return None
+    seconds = (_parse_ts(live_until) - _now()).total_seconds()
+    return max(0, -(-int(seconds) // 86400)) if seconds > 0 else 0
+
+
+def is_live(job):
+    """Visible to job seekers: approved, and the paid days are not over."""
+    return bool(job) and job.get("status") == "Approved" and not job.get("ended")
+
+
+def can_pay(job):
+    """An employer can pay for a draft, or for more time on an ad that ended or ends within a week."""
+    if job.get("status") == "Draft":
+        return True
+    left = job.get("days_left")
+    return job.get("status") == "Approved" and left is not None and left <= RENEW_WINDOW_DAYS
 
 
 # PostgREST returns at most 1,000 rows per response (Supabase default "Max rows"), silently dropping the rest.
@@ -152,8 +179,13 @@ def _invalidate():
     _cache["at"] = -1e9
 
 
+def refresh():
+    """Read the job board from the database again instead of the short-lived shared copy."""
+    _invalidate()
+
+
 def live_jobs():
-    return [j for j in all_jobs() if j["status"] == "Approved"]
+    return [j for j in all_jobs() if is_live(j)]
 
 
 def get_job(job_id):
@@ -174,24 +206,63 @@ def jobs_for_employer(employer):
     return [j for j in all_jobs() if _owns(employer, j)]
 
 
+def _write_job(values, run):
+    """run(values); once more without the end dates when migration_008 has not been run yet."""
+    try:
+        return run(values)
+    except Exception as exc:
+        if not schema_missing(exc) or not set(PAID_TIME) & set(values):
+            raise
+        log.error("Job end dates not saved - run supabase/migration_008_admin_control.sql")
+        return run({k: v for k, v in values.items() if k not in PAID_TIME})
+
+
 def create_job(fields):
     values = {k: v for k, v in fields.items() if k in JOB_COLUMNS}
-    row = get_db().table("jobs").insert(values).execute().data[0]
+    row = _write_job(values, lambda vals: get_db().table("jobs").insert(vals).execute().data[0])
     _invalidate()
     return row["id"]
+
+
+def paid_until(job, days):
+    """(live_from, live_until) after buying `days`: time still left on a live ad is kept and added to."""
+    now = _now()
+    start = _parse_ts(job["live_until"]) if job.get("live_until") else now
+    return now.isoformat(), (max(now, start) + timedelta(days=days)).isoformat()
+
+
+# An admin stopped or is still checking these: a payment adds the days, but only the admin puts the ad online.
+HELD = ("Pending", "Review", "Rejected", "Suspended")
+
+
+def go_live(job, days, **fields):
+    """Give the ad `days` of online time and publish it (unless an admin is holding it back)."""
+    live_from, live_until = paid_until(job, days)
+    status = job["status"] if job["status"] in HELD else "Approved"
+    update_job(job["id"], status=status, live_from=live_from, live_until=live_until, **fields)
+    return status == "Approved"
+
+
+def set_status(job, status):
+    """Admin decision. An ad that is put online without any time left gets the default number of days."""
+    if status == "Approved" and not job.get("is_demo") and (job.get("days_left") or 0) == 0:
+        live_from, live_until = paid_until({}, DEFAULT_DAYS)
+        update_job(job["id"], status=status, live_from=live_from, live_until=live_until)
+    else:
+        update_job(job["id"], status=status)
 
 
 def update_job(job_id, **fields):
     values = {k: v for k, v in fields.items() if k in JOB_COLUMNS}
     if values:
         values["updated_at"] = _now().isoformat()
-        get_db().table("jobs").update(values).eq("id", job_id).execute()
+        _write_job(values, lambda vals: get_db().table("jobs").update(vals).eq("id", job_id).execute())
         _invalidate()
 
 
 def delete_job(job_id, employer=None):
-    """Permanently delete a job and all associated applications, saved jobs, and orders.
-    If employer is provided, verifies ownership."""
+    """Permanently delete a job and all associated applications and saved jobs. Payment and order records stay
+    (without the job), so the income history is complete. If employer is provided, verifies ownership."""
     job = get_job(job_id)
     if not job:
         return False, "Job not found."
@@ -200,10 +271,6 @@ def delete_job(job_id, employer=None):
     try:
         get_db().table("applications").delete().eq("job_id", job_id).execute()
         get_db().table("saved_jobs").delete().eq("job_id", job_id).execute()
-        try:
-            get_db().table("job_orders").delete().eq("job_id", job_id).execute()
-        except Exception:
-            pass
         get_db().table("jobs").delete().eq("id", job_id).execute()
         _invalidate()
         return True, "Job deleted successfully."

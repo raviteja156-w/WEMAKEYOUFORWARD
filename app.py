@@ -10,10 +10,11 @@ from datetime import date, timedelta
 from dotenv import load_dotenv
 load_dotenv()
 
-from flask import Flask, Response, abort, render_template, session, jsonify, request, redirect, url_for, send_file, flash
+from flask import Flask, Response, abort, g, render_template, session, jsonify, request, redirect, url_for, send_file, flash
 from markupsafe import escape
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+import au_time
 import data
 import db
 import job_store
@@ -27,11 +28,14 @@ import cv_files
 import encryption
 import geo
 import payments
+import price_plans
 import admin_auth
+import admin_manage
 import admin_routes
 import monitoring
 import runtime_config
 import settings_store
+import site_content
 import validators as v
 import excel_service
 import security
@@ -84,6 +88,8 @@ app.register_blueprint(payments.bp)
 ADMIN_PATH = admin_auth.url_path()      # secret admin URL prefix (see admin_auth.py)
 # Admin sign-in (passkey + mandatory TOTP), one-time setup, invitations, devices, admin management, audit.
 app.register_blueprint(admin_routes.create_blueprint(ADMIN_PATH))
+# Payments, plans, jobs, applications, prices and website texts.
+app.register_blueprint(admin_manage.create_blueprint(ADMIN_PATH))
 
 # Permission (and fresh passkey re-check for critical actions) required by each existing /api/admin endpoint.
 # Any /api/admin endpoint missing from this map is Super-Admin-only (fail safe).
@@ -95,6 +101,7 @@ ADMIN_API_RULES = {
     "api_admin_delete_resume": ("users.manage", True),
     "api_admin_delete_job": ("jobs.delete", True),
     "api_admin_delete_user": ("users.manage", True),
+    **admin_manage.API_RULES,
 }
 
 
@@ -104,9 +111,6 @@ def current_role():
     if role == "admin" and not admin_auth.is_admin():
         return "guest"
     return role
-
-
-SUPPORT_EMAIL = "support@jobflex.com.au"
 
 
 @app.context_processor
@@ -121,6 +125,9 @@ def inject_globals():
         role = current_role()
         if role in ("employer", "seeker"):
             role = "guest"         # these views can no longer be faked
+    employer_plans = price_plans.plans(price_plans.EMPLOYER)
+    job_plan = payments.package() or data.STANDARD_PACKAGE
+    contact_text = site_content.page("contact")
     return {
         "demo_role": role,
         "employer_user": employer,
@@ -130,11 +137,24 @@ def inject_globals():
         "saved_count": len(store.saved_job_ids(seeker_row["id"])) if seeker_row else 0,
         "stripe_enabled": payments.enabled(),
         "currency_label": payments.currency_label(),
-        "job_price": data.JOB_POST_PRICE,
+        "job_plans": employer_plans,
+        "job_plan": job_plan,                               # the price shown first ("from A$..")
+        "job_price": job_plan["price"],
+        "seeker_plans": price_plans.plans(price_plans.SEEKER),
         "max_bulk_jobs": data.MAX_BULK_JOBS,
-        "support_email": SUPPORT_EMAIL,
+        "contact_text": contact_text,
+        "support_email": contact_text["support_email"],
+        "site_text": site_content.page,                     # texts the admin can change
+        "announcement": site_content.announcement,
         "demo_enabled": auth_common.demo_enabled(),
     }
+
+
+app.add_template_filter(price_plans.money, "money")
+app.add_template_filter(price_plans.period, "period")
+app.add_template_filter(price_plans.split_soon, "split_soon")
+app.add_template_filter(au_time.label, "nice_date")
+app.add_template_filter(au_time.day, "date_input")
 
 
 @app.template_filter("posted_label")
@@ -214,6 +234,7 @@ def audit_admin_api(resp):
         body = request.get_json(silent=True) if request.is_json else None
         if isinstance(body, dict):
             details.update({k: body[k] for k in ("action", "scope") if k in body})
+        details.update(g.get("audit_extra") or {})
         admin_auth.audit(f"api:{request.endpoint}", status="success" if resp.status_code < 400 else "failure",
                          http_status=resp.status_code, **details)
     return resp
@@ -385,9 +406,13 @@ def job_details(job_id):
     job = data.get_job(job_id)
     employer = current_employer()
     # Drafts / pending / rejected jobs are only visible to the employer who owns them.
-    if not job or (job["status"] != "Approved" and not (employer and job_store._owns(employer, job))):
+    mine = bool(employer and job_store._owns(employer, job)) if job else False
+    if job and job.get("ended") and not mine:
+        similar = [j for j in data.live_jobs() if j["industry"] == job["industry"]][:3]
+        return render_template("job_ended.html", similar=similar, salary_label=data.salary_label), 410
+    if not job or (job["status"] != "Approved" and not mine):
         return render_template("404.html"), 404
-    if not (employer and job_store._owns(employer, job)):
+    if not mine:
         job_store.add_view(job_id)
     me = current_seeker()
     is_saved = has_applied = False
@@ -421,12 +446,17 @@ def seeker_dashboard():
                            salary_label=data.salary_label)
 
 
+def _bulk_plans():
+    return [{"id": p["id"], "name": p["name"], "price": p["price"], "days": p["days"]}
+            for p in price_plans.plans(price_plans.EMPLOYER)]
+
+
 @app.route("/dashboard/employer")
 @employer_required
 def employer_dashboard():
     employer = current_employer()
     my_jobs = sorted(data.jobs_for_employer(employer), key=lambda j: j["posted_days_ago"])
-    live_jobs = [j for j in my_jobs if j["status"] == "Approved"]
+    live_jobs = [j for j in my_jobs if job_store.is_live(j)]
     my_candidates = data.candidates_for_employer(employer)
     shortlisted = sum(1 for c in my_candidates if c["stage"] in ("Shortlisted", "Interview", "Hired"))
     recent_applicants = sorted(my_candidates, key=lambda c: c["applied_date"], reverse=True)[:5]
@@ -435,8 +465,8 @@ def employer_dashboard():
     bulk_options = {
         "fields": [{"label": f[0], "key": f[1], "required": f[2], "help": f[4]} for f in excel_service.BULK_FIELDS],
         "industries": data.INDUSTRIES, "job_types": data.JOB_TYPES, "work_modes": data.WORK_MODES,
-        "experience_levels": data.EXPERIENCE_LEVELS, "unit_price": data.JOB_POST_PRICE,
-        "currency": data.JOB_POST_CURRENCY, "max_jobs": data.MAX_BULK_JOBS,
+        "experience_levels": data.EXPERIENCE_LEVELS, "unit_price": payments.job_price(),
+        "plans": _bulk_plans(), "currency": data.JOB_POST_CURRENCY, "max_jobs": data.MAX_BULK_JOBS,
         "formats": list(excel_service.ALLOWED_EXTENSIONS), "stripe": payments.enabled(),
     }
     return render_template(
@@ -481,20 +511,28 @@ def api_employer_candidates():
 def pricing():
     """Pricing is only visible after login, inside the respective dashboard."""
     if current_employer():
-        return render_template("pricing.html", packages=data.PACKAGES)
+        return render_template("pricing.html")
     if current_seeker():
         return redirect(url_for("seeker.upgrade"))      # seekers see their own plans
     if current_role() == "admin":
-        return render_template("pricing.html", packages=data.PACKAGES)
+        return render_template("pricing.html")
     return redirect(url_for("employer.login", next=url_for("pricing")))
 
 
 @app.route("/checkout")
 @employer_required
 def checkout():
-    package = data.STANDARD_PACKAGE
-    latest = job_store.latest_draft(current_employer())
-    draft = {"job_id": latest["id"], "title": latest["title"]} if latest else {}
+    employer = current_employer()
+    package = payments.package(request.args.get("package")) or payments.package()
+    if not package:
+        flash("Job posts can't be bought right now. Please try again later.", "error")
+        return redirect(url_for("employer_dashboard"))
+    job = job_store.get_job(request.args.get("job_id")) if request.args.get("job_id") else None
+    if job and (job.get("employer_id") != employer["id"] or not job_store.can_pay(job)):
+        job = None
+    job = job or job_store.latest_draft(employer)
+    draft = {"job_id": job["id"], "title": job["title"], "renew": job["status"] != "Draft",
+             "live_until": job.get("live_until"), "ended": job.get("ended")} if job else {}
     return render_template("checkout.html", package=package, draft=draft,
                            cancelled=request.args.get("cancelled") == "1")
 
@@ -517,7 +555,7 @@ def admin():
         return render_template("404.html"), 404
     can = lambda perm: admin_auth.has_permission(perm, me)  # noqa: E731
     every_job = [j for j in data.all_jobs() if j["status"] != "Draft"]
-    live_jobs = [j for j in every_job if j["status"] == "Approved"]
+    live_jobs = [j for j in every_job if job_store.is_live(j)]
     pending_jobs = [j for j in every_job if j["status"] == "Pending"]
     rejected_jobs = [j for j in every_job if j["status"] == "Rejected"]
     stats = job_store.platform_stats()
@@ -525,8 +563,9 @@ def admin():
     employers = []
     if can("users.manage"):                 # personal data is only loaded for admins allowed to manage users
         try:
-            seekers = db.get_db().table("seekers").select("id, email, full_name, plan, created_at").order("created_at", desc=True).limit(20).execute().data or []
-            seekers = [encryption.decrypt_row("seekers", r) for r in seekers]
+            seekers = db.get_db().table("seekers").select("*").order("created_at", desc=True).limit(20).execute().data or []
+            seekers = [store.current_plan(encryption.decrypt_row("seekers", {
+                k: r.get(k) for k in ("id", "email", "full_name", "plan", "plan_until", "created_at")})) for r in seekers]
             employers = db.get_db().table("employers").select("id, email, created_at, companies(name, registered_name)").order("created_at", desc=True).limit(20).execute().data or []
         except Exception:
             pass
@@ -665,16 +704,17 @@ def api_checkout():
         return jsonify({"ok": False, "error": "Payment required.", "stripe": True}), 402
     payload = request.json or {}
     employer = current_employer()
-    package = data.STANDARD_PACKAGE
+    package, problem = payments.plan_for_checkout(payload)
+    if problem:
+        return problem
     try:
         wanted = int(payload.get("job_id") or 0)
     except (TypeError, ValueError):
         wanted = 0
     job = job_store.get_job(wanted) if wanted else job_store.latest_draft(employer)
-    if not job or job.get("employer_id") != employer["id"] or job.get("status") != "Draft":
+    if not job or job.get("employer_id") != employer["id"] or not job_store.can_pay(job):
         return jsonify({"ok": False, "error": "No draft job to publish."}), 404
-    job_store.update_job(job["id"], status="Approved", package=package["id"], featured=False, urgent=False)
-    job_store.record_order(employer["id"], job["id"], package)
+    payments.publish_paid_jobs(employer["id"], [job["id"]], package)
     return jsonify({"ok": True, "job_id": job["id"]})
 
 
@@ -711,7 +751,7 @@ def api_moderate(job_id):
         return jsonify({"ok": False}), 404
     mapping = {"approve": "Approved", "reject": "Rejected", "review": "Review", "suspend": "Suspended"}
     if action in mapping:
-        job_store.update_job(job_id, status=mapping[action])
+        job_store.set_status(job, mapping[action])
         return jsonify({"ok": True, "status": mapping[action]})
     return jsonify({"ok": False}), 400
 
@@ -756,8 +796,8 @@ def download_job_template(fmt="xlsx"):
 @employer_required
 def api_bulk_fields():
     """The field names employers must use when preparing a bulk upload (shown before uploading)."""
-    return jsonify({"ok": True, "unit_price": data.JOB_POST_PRICE, "currency": data.JOB_POST_CURRENCY,
-                    "max_jobs": data.MAX_BULK_JOBS, "formats": list(excel_service.ALLOWED_EXTENSIONS),
+    return jsonify({"ok": True, "unit_price": payments.job_price(), "plans": _bulk_plans(),
+                    "currency": data.JOB_POST_CURRENCY, "max_jobs": data.MAX_BULK_JOBS, "formats": list(excel_service.ALLOWED_EXTENSIONS),
                     "fields": [{"label": f[0], "key": f[1], "required": f[2], "example": str(f[3]), "help": f[4]}
                                for f in excel_service.BULK_FIELDS]})
 
@@ -786,9 +826,10 @@ def api_bulk_upload_jobs():
         return jsonify({"ok": False, "error": "No jobs provided for upload."}), 400
     res = job_store.bulk_create_jobs(current_employer(), current_company(), jobs_list, default_status="Draft")
     if res.get("ok"):
-        res["unit_price"] = data.JOB_POST_PRICE
+        plan = payments.package(payload.get("package")) or payments.package() or data.STANDARD_PACKAGE
+        res["unit_price"], res["package"] = plan["price"], plan["id"]
         res["currency"] = data.JOB_POST_CURRENCY
-        res["total"] = float(payments.bulk_total(res["created_count"]))
+        res["total"] = float(payments.bulk_total(res["created_count"], plan))
     return jsonify(res), 200 if res.get("ok") else 400
 
 

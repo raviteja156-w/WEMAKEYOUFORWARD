@@ -1,0 +1,16 @@
+{% macro inline(line) %}{% for kind, text in line %}{% if kind == 'bold' %}<strong>{{ text }}</strong>{% elif kind == 'italic' %}<em>{{ text }}</em>{% elif kind == 'email' %}<a href="mailto:{{ text }}" class="text-indigo underline">{{ text }}</a>{% else %}{{ text }}{% endif %}{% endfor %}{% endmacro %}
+
+{# sections: from site_content.page(). Every piece of text is escaped by Jinja. #}
+{% macro legal_sections(sections) %}
+  {% for s in sections %}
+    <section>
+      <h2 class="font-display text-lg font-bold text-navy mb-3">{{ s.title }}</h2>
+      <div class="space-y-3">
+      {% for b in s.blocks %}
+      {% if b.kind == 'ul' %}<ul class="list-disc pl-5 space-y-1.5 text-ink/70">{% for line in b.lines %}<li>{{ inline(line) }}</li>{% endfor %}</ul>
+      {% else %}<p>{% for line in b.lines %}{{ inline(line) }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>{% endif %}
+      {% endfor %}
+      </div>
+    </section>
+  {% endfor %}
+{% endmacro %}
