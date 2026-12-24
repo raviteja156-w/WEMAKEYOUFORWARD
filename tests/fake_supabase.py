@@ -45,7 +45,7 @@ SCHEMA = {
     "admin_reports": dict(type=None, reason="", target="", status="Open", created_at=NOW),
     "deletion_log": dict(entity=None, entity_id=None, actor_role=None, actor_id=None, detail="", created_at=NOW),
     "payments": dict(stripe_session_id=None, kind=None, amount=0, currency="aud", employer_id=None, seeker_id=None,
-                     job_id=None, package_id=None, status="paid", created_at=NOW),
+                     job_id=None, package=None, status="paid", created_at=NOW),
     "app_settings": dict(key=None, value=None, updated_at=NOW),
     # migration_007
     "seeker_cvs": dict(seeker_id=None, storage_path=None, file_name="", content_type=None, size_bytes=0,
@@ -59,6 +59,8 @@ PRIMARY_KEY = {"companies": ("employer_id",), "seeker_profiles": ("seeker_id",),
                "seeker_interview_plans": ("seeker_id",)}
 UNIQUE = {"employers": [("email",), ("google_sub",)], "seekers": [("email",), ("google_sub",)],
           "applications": [("seeker_id", "job_id")], "payments": [("stripe_session_id",)]}
+# CHECK constraints: (table, column) -> allowed values
+CHECK = {("payments", "kind"): ("job_package", "seeker_premium")}
 # parent table -> [(child table, column)] removed together with the parent row
 CASCADE = {"seekers": [(t, "seeker_id") for t in ("seeker_profiles", "seeker_resumes", "applications", "saved_jobs",
                                                   "seeker_cvs", "seeker_interview_plans")],
@@ -173,6 +175,9 @@ class _Query:
         self._check_cols(payload)
         row = {k: (datetime.now(timezone.utc).isoformat() if v is NOW else copy.deepcopy(v))
                for k, v in SCHEMA[self.name].items() if (self.name, k) not in self.db.missing_columns}
+        for (table, col), allowed in CHECK.items():
+            if table == self.name and payload.get(col) not in allowed:
+                raise APIError("23514", f'new row for relation "{table}" violates check constraint "{table}_{col}_check"')
         if self.name not in PRIMARY_KEY:
             row["id"] = self.db.next_id[self.name]
         row.update(payload)
