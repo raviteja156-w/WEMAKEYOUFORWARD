@@ -146,3 +146,70 @@ def test_payments_page_says_so_when_the_database_update_is_missing(admin, monkey
     monkeypatch.setattr(admin_records, "_payment_query", missing)
     monkeypatch.setattr(admin_records, "payment_totals", lambda: [])
     assert "migration_008_admin_control.sql" in admin.page("/payments")
+
+
+# ------------------------------------- a paid order that fails half-way --
+def bulk(ids):
+    cs = sale(ids[0], "cs_bulk")
+    cs["amount_total"] = 2900 * len(ids)
+    cs["metadata"] = {**cs["metadata"], "kind": "job_bulk", "job_ids": ",".join(map(str, ids))}
+    return cs
+
+
+@pytest.mark.parametrize("broken", ["record_order", "go_live"])
+def test_bulk_order_that_fails_half_way_is_finished_without_giving_anything_twice(admin, stripe_on, fake_db, monkeypatch, broken):
+    ids, real, calls = [job(), job(), job()], getattr(job_store, broken), []
+
+    def fails_on_second(*args, **kw):
+        calls.append(args)
+        if len(calls) == 2:
+            raise ConnectionError("database went away")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(job_store, broken, fails_on_second)
+    assert webhook("checkout.session.completed", bulk(ids)).status_code == 500
+    assert "Waiting for Stripe" in admin.page("/payments")
+    monkeypatch.setattr(job_store, broken, real)
+    assert webhook("checkout.session.completed", bulk(ids)).status_code == 200
+    job_store.refresh()
+    assert [job_store.get_job(i)["days_left"] for i in ids] == [30, 30, 30]
+    assert sorted(o["job_id"] for o in fake_db.rows["job_orders"] if o["job_id"] in ids) == ids
+    assert [(r["status"], r["confirmed_by"]) for r in rows(fake_db)] == [("paid", "webhook")]
+
+
+def test_premium_is_not_added_twice_when_saving_the_payment_failed(stripe_on, fake_db, monkeypatch):
+    who, real = seeker(), payments._update_payment
+    cs = sale(0, "cs_p", cents=1900)
+    cs["metadata"] = {**cs["metadata"], "kind": "seeker_premium", "seeker_id": str(who), "package": "premium"}
+
+    def fails(*args, **kw):
+        raise ConnectionError("database went away")
+
+    monkeypatch.setattr(payments, "_update_payment", fails)
+    assert webhook("checkout.session.completed", cs).status_code == 500
+    until = seeker_store.get_seeker(who)["plan_until"]
+    monkeypatch.setattr(payments, "_update_payment", real)
+    fake_db.rows["payments"][0]["updated_at"] = "2020-01-01T00:00:00+00:00"        # the abandoned attempt is old
+    assert webhook("checkout.session.completed", cs).status_code == 200
+    assert until and seeker_store.get_seeker(who)["plan_until"] == until
+    assert rows(fake_db)[0]["status"] == "paid"
+
+
+def test_an_order_being_applied_elsewhere_is_left_alone(stripe_on, fake_db):
+    ids = [job(), job()]
+    assert payments._claim("cs_bulk", "job_bulk", 58, "aud", employer_id=1, job_id=ids[0], source="webhook") is True
+    assert webhook("checkout.session.completed", bulk(ids)).status_code == 500
+    assert job_store.get_job(ids[0])["status"] == "Draft"
+
+
+def test_early_extension_is_not_lost_when_the_first_attempt_failed(stripe_on, fake_db, monkeypatch):
+    who, real = seeker(), seeker_store.grant_premium
+    seeker_store.grant_premium(who, "Premium", 40)
+    before = au_time.parse(seeker_store.get_seeker(who)["plan_until"])
+    cs = sale(0, "cs_e", cents=1900)
+    cs["metadata"] = {**cs["metadata"], "kind": "seeker_premium", "seeker_id": str(who), "package": "premium"}
+    monkeypatch.setattr(seeker_store, "grant_premium", lambda *a: 1 / 0)
+    assert webhook("checkout.session.completed", cs).status_code == 500
+    monkeypatch.setattr(seeker_store, "grant_premium", real)
+    assert webhook("checkout.session.completed", cs).status_code == 200
+    assert au_time.parse(seeker_store.get_seeker(who)["plan_until"]) - before == timedelta(days=30)

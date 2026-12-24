@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, abort, flash, jsonify, redirect, request, session, url_for
 
+import au_time
 import data
 import job_store
 import price_plans
@@ -157,12 +158,13 @@ def _now():
 
 def _claim(session_id, kind, amount, cur, employer_id=None, seeker_id=None, job_id=None, package_id=None,
            payment_intent=None, source=None, description=None, quantity=1):
-    """Insert the payment row. True: this call must apply the purchase (then call _finish). False: already applied.
+    """Insert the payment row. True: this call must apply the purchase. False: already applied. A time (text): an
+    attempt that started then did not finish; continue it, skipping what it already did.
     Raises Busy while another request is applying it. Any other database error is raised, so Stripe tries again."""
     row = {"stripe_session_id": session_id, "kind": kind, "status": "processing", "amount": float(amount),
            "currency": cur, "employer_id": employer_id, "seeker_id": seeker_id, "job_id": job_id, "package": package_id,
            "payment_intent": payment_intent, "confirmed_by": source, "description": description, "quantity": quantity,
-           "updated_at": _now().isoformat()}
+           "created_at": _now().isoformat(), "updated_at": _now().isoformat()}
     try:
         get_db().table("payments").insert(row).execute()
         return True
@@ -204,7 +206,7 @@ def _take_over(session_id):
         .eq("status", "processing").lt("updated_at", limit).execute().data
     if not won:
         raise Busy()
-    return True
+    return str(row["created_at"])
 
 
 def _update_payment(session_id, **values):
@@ -217,9 +219,11 @@ def _update_payment(session_id, **values):
 
 
 def _release(session_id):
-    """Applying the purchase failed: forget the claim so the next webhook attempt can do it."""
+    """Applying the purchase failed: let the next attempt take over at once. The row stays, because its start time
+    tells that attempt which jobs were already published."""
     try:
-        get_db().table("payments").delete().eq("stripe_session_id", session_id).eq("status", "processing").execute()
+        get_db().table("payments").update({"updated_at": "2000-01-01T00:00:00+00:00"}) \
+            .eq("stripe_session_id", session_id).eq("status", "processing").execute()
     except Exception as exc:                  # still unreachable: _take_over() picks it up after STALE_AFTER
         log.error("Payment claim not released (%s)", type(exc).__name__)
 
@@ -233,14 +237,24 @@ def _publish_job(employer_id, job_id, pkg):
     return True
 
 
-def publish_paid_jobs(employer_id, job_ids, pkg):
-    """Publish every job in a paid order and record one order line per job. Returns how many went live."""
+def publish_paid_jobs(employer_id, job_ids, pkg, since=None):
+    """Publish every job in a paid order and record one order line per job. Returns how many went live.
+    since: when an earlier attempt at this same payment started; its jobs do not get the days (or the order) twice."""
+    ordered = job_store.ordered_since(job_ids, since) if since else set()
     live = 0
     for job_id in job_ids:
-        if _publish_job(employer_id, job_id, pkg):
-            job_store.record_order(employer_id, job_id, pkg)
+        job = job_store.get_job(job_id) if since else None
+        published = bool(job and job.get("employer_id") == employer_id and _at_or_after(job.get("live_from"), since))
+        if published or _publish_job(employer_id, job_id, pkg):
+            if job_id not in ordered:
+                job_store.record_order(employer_id, job_id, pkg)
             live += 1
     return live
+
+
+def _at_or_after(value, since):
+    value, since = au_time.parse(value), au_time.parse(since)
+    return bool(value and since and value >= since)
 
 
 def _plain(obj):
@@ -307,31 +321,35 @@ def fulfill(cs, source="return_page"):
     else:
         claim.update(employer_id=owner, job_id=job_ids[0] if job_store.get_job(job_ids[0]) else None,
                      description=_title(job_ids[0]) if count == 1 else f"{count} job ads (bulk upload)")
-    if not _claim(sid, kind, amount, cur, **claim):
+    claimed = _claim(sid, kind, amount, cur, **claim)
+    since = claimed if isinstance(claimed, str) else None
+    if not claimed:
         if source == "webhook":
             _update_payment(sid, confirmed_by=source, payment_intent=pi)
             _forget_failure(pi)
         return True, kind
     try:
         if kind == KIND_PREMIUM:
-            _give_premium(owner, md, pkg)
+            _give_premium(owner, md, pkg, since)
             applied = True
-        elif kind == KIND_JOB:
-            applied = _publish_job(owner, job_ids[0], pkg)
-            if applied:
-                job_store.record_order(owner, job_ids[0], pkg)
         else:
-            applied = bool(publish_paid_jobs(owner, job_ids, pkg))
+            applied = bool(publish_paid_jobs(owner, job_ids, pkg, since))
     except Exception:
         _release(sid)
         raise
-    _update_payment(sid, status="paid")
+    _update_payment(sid, status="paid", **({"confirmed_by": source} if source == "webhook" else {}))
     _forget_failure(pi)
     return (True, kind) if applied else (False, None)
 
 
-def _give_premium(seeker_id, md, pkg):
+def _give_premium(seeker_id, md, pkg, since=None):
     import seeker_store
+    if since and pkg["days"]:                 # did the interrupted attempt already give these days?
+        until = au_time.parse((seeker_store.get_seeker(seeker_id) or {}).get("plan_until"))
+        given = au_time.parse(since) + timedelta(days=pkg["days"])
+        # Only when that is certain (Premium started with this payment). In doubt the customer gets the paid days.
+        if until and given <= until <= given + STALE_AFTER:
+            return
     if md.get("unit"):
         seeker_store.grant_premium(seeker_id, pkg["name"], pkg["days"])
     else:

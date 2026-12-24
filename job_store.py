@@ -488,6 +488,12 @@ def record_order(employer_id, job_id, package):
                                          "amount": package["price"]}).execute()
 
 
+def ordered_since(job_ids, since):
+    """Which of these jobs got an order line at or after `since`."""
+    rows = get_db().table("job_orders").select("job_id").in_("job_id", job_ids).gte("created_at", since).execute().data
+    return {r["job_id"] for r in rows or []}
+
+
 def _orders_since(day):
     return _all_rows(lambda: get_db().table("job_orders").select("id,amount,created_at").gte("created_at", day).order("id"))
 
