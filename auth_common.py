@@ -5,18 +5,20 @@ CSRF, safe redirects, login rate-limiting, reset tokens, email sending and Googl
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import smtplib
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
 from email.message import EmailMessage
 
-from flask import current_app, flash, redirect, request, session, url_for
+from flask import current_app, flash, has_app_context, has_request_context, redirect, request, session, url_for
 from werkzeug.security import generate_password_hash
 
 import db
@@ -54,7 +56,7 @@ def wants_json():
 
 # ------------------------------------------------------------- demo mode --
 def demo_enabled():
-    """Testing shortcuts: skip login, role switcher, demo accounts, sample data and the free Premium switch.
+    """Testing shortcuts: skip login, role switcher, demo accounts and sample data.
     JOBFLEX_DEMO_MODE=1 / 0 forces them on / off; otherwise they are on locally and off in production."""
     flag = os.environ.get("JOBFLEX_DEMO_MODE", "").strip()
     if flag in ("0", "1"):
@@ -102,6 +104,35 @@ def external_url(endpoint, **values):
     """Absolute link for emails. Uses PUBLIC_BASE_URL so a forged Host header can never end up in an email."""
     base = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
     return base + url_for(endpoint, **values) if base else url_for(endpoint, _external=True, **values)
+
+
+def public_base():
+    """Start of absolute links in emails to OTHER people (no "/" at the end). In production only PUBLIC_BASE_URL is
+    used: a visitor with a forged Host header must never decide where someone else's email points."""
+    import admin_store
+    base = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    return base or (request.host_url.rstrip("/") if has_request_context() and not admin_store.is_production() else "")
+
+
+# Emails and alerts are sent after the page has been answered, so a slow mail server never slows down a visitor.
+_background = ThreadPoolExecutor(max_workers=2, thread_name_prefix="background")
+
+
+def in_background(work, *args):
+    """Never raises: the caller (for example a confirmed payment) must not fail because of an email."""
+    if not has_app_context():
+        logging.getLogger(__name__).error("Background task %s skipped: no application context", work.__name__)
+        return
+    app = current_app._get_current_object()
+
+    def run():
+        with app.app_context():
+            try:
+                work(*args)
+            except Exception as exc:        # details could contain addresses, so only the type is logged
+                app.logger.error("Background task %s failed (%s)", work.__name__, type(exc).__name__)
+
+    _background.submit(run)
 
 
 def _auth_api(method, path, body, access_token=None):
@@ -177,7 +208,7 @@ def send_email(to, subject, body):
     msg = EmailMessage()
     msg["From"] = os.environ.get("MAIL_FROM", "JOBFLEX <no-reply@jobflex.com.au>")
     msg["To"] = to
-    msg["Subject"] = subject
+    msg["Subject"] = " ".join(subject.split())      # a line break would add its own email headers
     msg.set_content(body)
     try:
         port, security = smtp_settings()

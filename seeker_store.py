@@ -1,21 +1,20 @@
 """Supabase-backed seeker accounts, profiles, resumes, applications and saved jobs."""
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import cv_files
 import encryption as enc
-from db import get_db, schema_missing
+from db import get_db
 
 log = logging.getLogger(__name__)
 
-APPLICATION_STATUSES = ["Applied", "Shortlisted", "Interview", "Rejected"]
+APPLICATION_STATUSES = ["Applied", "Shortlisted", "Interview", "Offer", "Hired", "Rejected"]
 RESUME_TEMPLATES = [
     {"id": "modern", "name": "Modern", "blurb": "Bold header with an indigo accent."},
     {"id": "classic", "name": "Classic", "blurb": "Traditional serif layout."},
     {"id": "minimal", "name": "Minimal", "blurb": "Clean, spacious and simple."},
 ]
-PLANS = ("free", "premium")
 PROFILE_SECTIONS = [
     {"key": "basic", "label": "Basic Information", "weight": 25, "icon": "user-round"},
     {"key": "education", "label": "Education Details", "weight": 20, "icon": "graduation-cap"},
@@ -28,8 +27,7 @@ _EMPTY_PROFILE = {
     "headline": "", "phone": "", "location": "", "education": [], "experience": [], "skills": [],
     "interests": [], "work_rights": "", "pref_job_type": "", "pref_work_mode": "", "pref_location": "",
 }
-_SEEKER_FIELDS = {"password_hash", "google_sub", "full_name", "plan", "plan_name", "plan_from", "plan_until"}
-_PLAN_TIME = {"plan_name", "plan_from", "plan_until"}      # columns added by migration_008
+_SEEKER_FIELDS = {"password_hash", "google_sub", "full_name"}
 _PROFILE_FIELDS = {
     "headline", "phone", "location", "education", "experience", "no_experience", "skills", "interests",
     "pref_job_type", "pref_work_mode", "pref_location", "work_rights", "linkedin", "portfolio",
@@ -73,28 +71,16 @@ def _initials(parts, fallback):
 
 
 # ------------------------------------------------------------ accounts --
-def current_plan(row):
-    """The row with today's plan: Premium that has reached its end date counts as Free everywhere."""
-    if row and row.get("plan") == "premium" and row.get("plan_until"):
-        try:
-            ended = datetime.fromisoformat(str(row["plan_until"]).replace("Z", "+00:00")) <= datetime.now(timezone.utc)
-        except (TypeError, ValueError):
-            ended = False
-        if ended:
-            row["plan"], row["plan_ended"] = "free", True
-    return row
-
-
 def get_seeker(seeker_id):
-    return current_plan(_one("seekers", id=seeker_id)) if seeker_id else None
+    return _one("seekers", id=seeker_id) if seeker_id else None
 
 
 def get_seeker_by_email(email):
-    return current_plan(_one("seekers", email=(email or "").lower()))
+    return _one("seekers", email=(email or "").lower())
 
 
 def get_seeker_by_google_sub(sub):
-    return current_plan(_one("seekers", google_sub=sub))
+    return _one("seekers", google_sub=sub)
 
 
 def create_seeker(email, full_name="", password_hash=None, google_sub=None, is_demo=False):
@@ -109,40 +95,8 @@ def create_seeker(email, full_name="", password_hash=None, google_sub=None, is_d
 
 def update_seeker(seeker_id, **fields):
     values = {k: v for k, v in fields.items() if k in _SEEKER_FIELDS}
-    if not values:
-        return
-    values = enc.encrypt_row("seekers", values)
-    try:
-        get_db().table("seekers").update(values).eq("id", seeker_id).execute()
-    except Exception as exc:
-        if not schema_missing(exc) or not _PLAN_TIME & set(values):
-            raise
-        log.error("Premium dates not saved - run supabase/migration_008_admin_control.sql")
-        values = {k: v for k, v in values.items() if k not in _PLAN_TIME}
-        if values:
-            get_db().table("seekers").update(values).eq("id", seeker_id).execute()
-
-
-def grant_premium(seeker_id, name, days):
-    """Premium was bought: `days` more (None = no end date). Time that is left is kept and added to."""
-    row = get_seeker(seeker_id)
-    if not row:
-        return False
-    now, active = datetime.now(timezone.utc), row.get("plan") == "premium"
-    if active and not row.get("plan_until"):
-        until = None                                    # already without an end date: never make it shorter
-    elif not days:
-        until = None
-    else:
-        start = datetime.fromisoformat(str(row["plan_until"]).replace("Z", "+00:00")) if active else now
-        until = (max(now, start) + timedelta(days=days)).isoformat()
-    update_seeker(seeker_id, plan="premium", plan_name=name, plan_until=until,
-                  plan_from=(row.get("plan_from") if active else None) or now.isoformat())
-    return True
-
-
-def set_free(seeker_id):
-    update_seeker(seeker_id, plan="free", plan_name=None, plan_from=None, plan_until=None)
+    if values:
+        get_db().table("seekers").update(enc.encrypt_row("seekers", values)).eq("id", seeker_id).execute()
 
 
 def touch_login(seeker_id):
@@ -155,8 +109,6 @@ def seeker_display(row):
     return {
         "id": row["id"], "email": row["email"], "full_name": name,
         "first_name": parts[0] if parts else name, "initials": _initials(parts, name[:1]),
-        "plan": row["plan"], "is_premium": row["plan"] == "premium",
-        "plan_until": row.get("plan_until") if row["plan"] == "premium" else None,
     }
 
 
@@ -185,8 +137,14 @@ def get_profile(seeker_id):
         row = None
     profile = _decode_json_cols(dict(row or {"seeker_id": seeker_id, **_EMPTY_PROFILE}))
     profile["no_experience"] = bool(profile.get("no_experience"))
-    profile["visible_to_employers"] = profile.get("visible_to_employers", True) is not False
+    profile["visible_to_employers"] = is_visible(profile)
     return profile
+
+
+def is_visible(profile):
+    """Employers can find only people who saved this choice themselves. The database column starts as "true" for
+    everyone, so it counts only once the preferences form it belongs to has been saved (work rights are required)."""
+    return profile.get("visible_to_employers") is True and bool(profile.get("work_rights"))
 
 
 def save_profile_fields(seeker_id, **fields):
@@ -323,14 +281,6 @@ def get_application(seeker_id, application_id):
     return _one("applications", id=application_id, seeker_id=seeker_id)
 
 
-def set_application_status(seeker_id, application_id, status):
-    if not get_application(seeker_id, application_id):
-        return False
-    get_db().table("applications").update({"status": status, "updated_at": _now()}) \
-        .eq("id", application_id).eq("seeker_id", seeker_id).execute()
-    return True
-
-
 def remove_application(seeker_id, application_id):
     if not get_application(seeker_id, application_id):
         return False
@@ -367,11 +317,8 @@ def search_candidates(keyword="", location="", limit=12, offset=0):
     are returned and no contact details are exposed (email / phone stay private)."""
     import geo
     try:
-        q = get_db().table("seeker_profiles").select("*").order("updated_at", desc=True).limit(1500)
-        try:
-            rows = q.eq("visible_to_employers", True).execute().data or []
-        except Exception:  # migration_004 not applied yet: everyone is treated as visible
-            rows = q.execute().data or []
+        rows = get_db().table("seeker_profiles").select("*").eq("visible_to_employers", True) \
+            .order("updated_at", desc=True).limit(1000).execute().data or []
     except Exception as exc:
         log.warning("candidate search failed: %s", exc)
         return [], 0
@@ -379,7 +326,7 @@ def search_candidates(keyword="", location="", limit=12, offset=0):
     words = [w for w in (keyword or "").lower().replace(",", " ").split() if w]
     hits = []
     for r in rows:
-        if r.get("visible_to_employers") is False:
+        if not is_visible(r):
             continue
         p = _decode_json_cols(enc.decrypt_row("seeker_profiles", r))
         if not (p.get("headline") or p["skills"]):

@@ -970,8 +970,12 @@ def list_audit(months=3, limit=500):
 
 
 # --------------------------------------------------------------------------------- notifications --
+def mail_configured():
+    return bool(os.environ.get("SMTP_HOST"))
+
+
 def _send(to, subject, body):
-    if not os.environ.get("SMTP_HOST") or not to:
+    if not mail_configured() or not to:
         return False                                   # never log message bodies when mail is not configured
     try:
         auth_common.send_email(to, subject, body)

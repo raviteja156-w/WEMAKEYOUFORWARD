@@ -36,8 +36,8 @@ Environment variables: copy `.env.example`; every setting is explained in [docs/
 Run the tests (no keys or database needed, they use an offline copy): `pip install -r requirements-dev.txt`, then
 `python -m pytest tests`
 
-Still demo-only: jobs/applicants listings, admin metrics and checkout data are in memory; they reset on server restart. Supabase persists account/profile/application data. Menu items *Account settings, Payable invoices, Invoice history, Logos and brands,
-Contact us* show "coming soon".
+Accounts, jobs, applications, messages, alerts and payments are stored in Supabase. Run the files in `supabase/` in number
+order, up to `migration_008_messages_alerts.sql`.
 
 ## Job seeker accounts (real authentication)
 
@@ -46,22 +46,24 @@ Job seekers have the same production-style auth as employers, using the same loo
 | URL | Purpose |
 |---|---|
 | `/seeker/register` · `/seeker/login` | Create account / sign in (email + password, or Google) · `/seeker/forgot` reset |
-| `/dashboard/seeker` | Dashboard: profile completion, resume status, Top-3 recommended jobs, locked extra matches, quick access |
+| `/dashboard/seeker` | Dashboard: profile completion, resume status, recommended jobs, upcoming interviews, quick access |
 | `/jobs` | Find Jobs (Save and Apply need a seeker login; visitors are sent to log in and brought back) |
 | `/seeker/profile` | My Profile: Basic info, Education, Skills & interests, Work experience, Additional details |
-| `/seeker/applications` | My Applications: status (Applied / Shortlisted / Interview / Rejected), update progress, remove |
+| `/seeker/applications` | My Applications: status set by the employer (Applied / Shortlisted / Interview / Offer / Hired / Rejected), interview details, feedback, withdraw |
 | `/seeker/resume` | Resume Builder: 3 templates, live preview, Download PDF (browser print → Save as PDF) |
-| `/seeker/matches` · `/seeker/upgrade` | All matches (Premium) · Upgrade Plan |
+| `/seeker/matches` | All matches (JOBFLEX is free for job seekers) |
+| `/seeker/alerts` | Saved searches and job alerts |
+| `/seeker/messages` · `/seeker/notifications` | Messages with employers · the bell |
+| `/seeker/interview` | Interview Practice |
+| `/seeker/account` | Emails, password, delete account |
 
 How it works
 - **Profile completion** is weighted: Basic 25, Education 20, Skills 25, Experience 20, Additional 10.
 - **Matching engine** (`matching.py`) scores each live job 0-99 from skills (60), role/title fit (25),
-  location (7), work mode (4) and job type (4), using the profile *and* resume text. Free plan shows the
-  top 3; Premium shows everything above 40%.
+  location (7), work mode (4) and job type (4), using the profile *and* resume text. Every
+  seeker sees all matches from 40%.
 - **Applying** stores the application per user and also adds the person to the employer's applicant
   board as "New" (in-memory, like the jobs).
-- **Upgrade Plan** is a demo switch (no payment is taken). Set `NEXORA_DEMO_UPGRADE=0` to disable it
-  until real payments exist.
 
 `flask --app app seed-demo` now creates both demo accounts (employer + `jordan@jobflex-demo.com.au`).
 
@@ -84,13 +86,10 @@ Use the "Demo mode" control in the bottom-left corner to switch between **Visito
 
 ## Notes for engineering handoff
 
-- All data lives in `data.py` as in-memory Python structures — swap this layer for real
-  models/DB calls when moving to production.
-- Interactive state changes (save job, apply, post job, checkout, stage moves, moderation)
-  go through small JSON API endpoints in `app.py` (`/api/...`) so the same endpoints can be
-  re-pointed at real persistence later.
-- Employer auth is real; seeker/admin auth, payments, email or AI matching are implemented — all are simulated for
-  demo purposes only, as noted inline in the UI (e.g. match percentages, checkout).
+- Data is stored in Supabase. `job_store.py` and `seeker_store.py` read and write it; `data.py` holds fixed lists and the
+  sample jobs for local use.
+- Changes such as saving a job, applying or moving an applicant go through small JSON endpoints (`/api/...`).
+- Payments use Stripe Checkout. AI features need `GROQ_API_KEY`; without it, basic built-in results are shown and labelled.
 
 ## Structure
 
@@ -99,7 +98,7 @@ nexora/
 ├── app.py                  Flask routes + mock-state API endpoints
 ├── employer_auth.py        Employer register/login/setup/reset/Google (blueprint)
 ├── seeker_auth.py          Seeker register/login/reset/Google (blueprint)
-├── seeker_portal.py        Profile, applications, resume, matches, upgrade + JSON APIs
+├── seeker_portal.py        Profile, applications, resume, matches + JSON APIs
 ├── seeker_store.py         Seeker data access, profile completion, resume status
 ├── matching.py             Job Matching Engine (pure functions)
 ├── auth_common.py          Shared CSRF / rate-limit / reset-token / Google helpers
@@ -136,7 +135,7 @@ python app.py
 
 4. Open the local URL printed in the terminal (commonly `http://127.0.0.1:5000`).
 
-Job seekers can register or log in at `/seeker/register` and `/seeker/login`. Successful registration/login redirects to `/dashboard/seeker`. The seeker dashboard includes profile completion, resume status, application overview, up to three recommended jobs, locked premium matches, quick links, recent applications, and saved jobs.
+Job seekers can register or log in at `/seeker/register` and `/seeker/login`. Successful registration/login redirects to `/dashboard/seeker`. The seeker dashboard includes profile completion, resume status, application overview, recommended jobs, quick links, recent applications, and saved jobs.
 
 ## Supabase-only database setup
 

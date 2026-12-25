@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "seeker/_macros.html" import page_head with context %}
+{% block title %}Billing — JOBFLEX{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto px-4 md:px-8 py-8 md:py-10">
+  {{ page_head('receipt', 'Billing', 'What you paid for, and an invoice for every job.') }}
+
+  {% if not stripe_enabled and demo_enabled %}
+  <p class="card p-4 mb-5 text-sm text-ink/70" role="status">Demo mode: no money was taken for these jobs.</p>
+  {% endif %}
+
+  <div class="grid sm:grid-cols-3 gap-4 mb-6">
+    <div class="card p-5"><p class="text-xs text-ink/50">Paid in total</p><p class="font-display text-2xl font-bold text-navy mt-1">A${{ '%.2f'|format(total) }}</p></div>
+    <div class="card p-5"><p class="text-xs text-ink/50">Jobs paid</p><p class="font-display text-2xl font-bold text-navy mt-1">{{ invoices|length }}</p></div>
+    <div class="card p-5"><p class="text-xs text-ink/50">Price per job</p><p class="font-display text-2xl font-bold text-navy mt-1">A${{ job_price|money }}</p><p class="text-xs text-ink/50">Live for {{ job_plan.days|period }}. No subscription.</p></div>
+  </div>
+
+  {% if unpaid %}
+  <section class="card p-6 mb-6" aria-labelledby="bill-unpaid">
+    <h2 id="bill-unpaid" class="font-display font-semibold text-navy mb-3">To pay</h2>
+    <ul class="space-y-3">
+      {% for j in unpaid[:10] %}
+      <li class="flex items-center justify-between gap-3 flex-wrap">
+        <span class="text-sm text-navy min-w-0 truncate">{{ j.title }} <span class="chip">{{ 'Ended' if j.status == 'Expired' else 'Ends soon' if j.status == 'Approved' else j.status }}</span></span>
+        <a class="btn btn-primary btn-sm" href="{{ url_for('checkout', job=j.id) }}">{{ 'Pay and publish' if j.status == 'Draft' else 'Renew' }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if unpaid|length > 10 %}<p class="text-xs text-ink/50 mt-3">And {{ unpaid|length - 10 }} more in <a class="auth-link" href="{{ url_for('employer_dashboard') }}#my-jobs">My Job Listings</a>.</p>{% endif %}
+  </section>
+  {% endif %}
+
+  <section class="card p-6" aria-labelledby="bill-list">
+    <h2 id="bill-list" class="font-display font-semibold text-navy mb-3">Invoice history</h2>
+    {% if invoices %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm text-left">
+        <thead><tr class="text-xs text-ink/50 border-b border-grey-line"><th class="py-2 pr-4">Invoice</th><th class="py-2 pr-4">Date</th><th class="py-2 pr-4">Job</th><th class="py-2 pr-4">Amount</th><th class="py-2"><span class="sr-only">Open</span></th></tr></thead>
+        <tbody>
+          {% for i in invoices %}
+          <tr class="border-b border-grey-line text-ink/70">
+            <td class="py-3 pr-4 font-medium text-navy">{{ i.number }}</td>
+            <td class="py-3 pr-4">{{ i.date }}</td>
+            <td class="py-3 pr-4">{{ i.job }}</td>
+            <td class="py-3 pr-4">A${{ '%.2f'|format(i.amount) }}</td>
+            <td class="py-3"><a class="auth-link" href="{{ url_for('billing.invoice', order_id=i.id) }}">View<span class="sr-only"> invoice {{ i.number }}</span></a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="text-sm text-ink/60">No payments yet. When you publish a job, its invoice appears here.</p>
+    <a href="{{ url_for('post_job') }}" class="btn btn-primary btn-sm mt-4">Post a job</a>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

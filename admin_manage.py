@@ -17,7 +17,6 @@ import data
 import job_store
 import payments
 import price_plans
-import seeker_store
 import site_content
 from db import schema_missing
 
@@ -27,7 +26,6 @@ RUN_SQL = "The database update is missing. Run supabase/migration_008_admin_cont
 
 # endpoint -> (permission, fresh passkey check needed)
 API_RULES = {
-    "adminmanage.api_seeker_plan": ("users.manage", True),
     "adminmanage.api_job_create": ("jobs.edit", False),
     "adminmanage.api_job_update": ("jobs.edit", False),
     "adminmanage.api_application_create": ("applications.manage", False),
@@ -120,23 +118,15 @@ def create_blueprint(admin_path):
     def plans_page():
         which = request.args.get("show", "")
         which = which if which in rec.PLAN_FILTERS else ""
-        jobs, people = rec.job_plans(), rec.seeker_plans()
-        counts = {k: sum(1 for r in jobs + people if not k or r["state"] == k) for k in rec.PLAN_FILTERS}
-        wanted = lambda rows: [r for r in rows if not which or r["state"] == which]     # noqa: E731
-        person = None
-        if g.admin_ctx["can"]("users.manage") and request.args.get("seeker", type=int):
-            person = seeker_store.get_seeker(request.args.get("seeker", type=int))
-        return show("plans", filters=rec.PLAN_FILTERS, which=which, counts=counts, jobs=wanted(jobs),
-                    people=wanted(people), person=person)
+        jobs = rec.job_plans()
+        counts = {k: sum(1 for r in jobs if not k or r["state"] == k) for k in rec.PLAN_FILTERS}
+        return show("plans", filters=rec.PLAN_FILTERS, which=which, counts=counts,
+                    jobs=[r for r in jobs if not which or r["state"] == which])
 
-    @page("/find-seeker", None, methods=["POST"])
+    @page("/find-seeker", "applications.manage", methods=["POST"])
     def find_seeker():
         """Looks an email address up without putting it in a web address (addresses end up in logs)."""
-        target, perm = {"plans": ("adminmanage.plans_page", "users.manage"),
-                        "applications": ("adminmanage.applications_page", "applications.manage")}.get(
-                            request.form.get("to"), (None, None))
-        if not target or not g.admin_ctx["can"](perm):
-            return _message("No access", "You do not have permission to open this page.", 403)
+        target = "adminmanage.applications_page"
         if auth_common.csrf_failed():
             flash("Your session expired. Please try again.", "error")
             return redirect(url_for(target))
@@ -179,9 +169,7 @@ def create_blueprint(admin_path):
 
     @page("/prices", "prices.manage")
     def prices_page():
-        rows = price_plans.plans(include_off=True, fresh=True)
-        return show("prices", groups=[(key, name, [p for p in rows if p["audience"] == key])
-                                      for key, name in price_plans.AUDIENCES.items()], max_days=price_plans.MAX_DAYS)
+        return show("prices", rows=price_plans.plans(include_off=True, fresh=True), max_days=price_plans.MAX_DAYS)
 
     @page("/content", "content.manage")
     def content_page():
@@ -195,12 +183,6 @@ def create_blueprint(admin_path):
                     changed=site_content.changed(group))
 
     # -------------------------------------------------------------- APIs --
-    @api("/seekers/<int:seeker_id>/plan")
-    def api_seeker_plan(form, seeker_id):
-        plan = rec.save_seeker_plan(seeker_id, form)
-        _note(plan=plan, until=str(form.get("until") or "")[:10])
-        return plan and {"message": "Plan saved.", "next": url_for("adminmanage.plans_page")}
-
     @api("/jobs")
     def api_job_create(form):
         job_id = rec.save_job(form)

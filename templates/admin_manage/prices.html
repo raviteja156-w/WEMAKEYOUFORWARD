@@ -2,47 +2,43 @@
 {% import "admin_manage/_ui.html" as ui %}
 {% block page_title %}Prices{% endblock %}
 {% block intro %}A new price counts for the next purchase. People who already paid keep what they bought.{% endblock %}
-{% macro form(plan, who, key) %}{% set p = plan or {} %}
+{% macro form(plan, key) %}{% set p = plan or {} %}
 <form data-admin-form="/api/admin/prices{% if p %}/{{ p.id }}{% endif %}" class="space-y-4 mt-4">
-  <input type="hidden" name="audience" value="{{ who }}">
   <div class="grid sm:grid-cols-2 gap-4">
     {{ ui.input(key ~ '-name', 'name', 'Name', p.name, extra='required maxlength="60"') }}
-    {{ ui.input(key ~ '-price', 'price', 'Price in ' ~ currency_label, p.price, extra='required inputmode="decimal"') }}
-    {{ ui.input(key ~ '-days', 'days', 'Days' if who == 'seeker' else 'Days online', p.days, 'number', 'empty = no end date' if who == 'seeker' else '', 'min="1" max="' ~ max_days ~ '"' ~ (' required' if who == 'employer' else '')) }}
+    {{ ui.input(key ~ '-price', 'price', 'Price in AUD', p.price, extra='required inputmode="decimal"') }}
+    {{ ui.input(key ~ '-days', 'days', 'Days online', p.days, 'number', '', 'min="1" max="' ~ max_days ~ '" required') }}
     {{ ui.input(key ~ '-sort', 'sort', 'Order', p.sort if p else 100, 'number', 'small number first', 'min="0" max="999"') }}
   </div>
   {{ ui.input(key ~ '-tagline', 'tagline', 'Short text', p.tagline, extra='maxlength="160"') }}
   {{ ui.area(key ~ '-features', 'features', 'What they get', (p.features if p else [])|join('\n'), 5, 'one per line') }}
   <div class="flex flex-wrap gap-6">
     {{ ui.check(key ~ '-active', 'active', 'On sale', p.active if p else true) }}
-    {% if who == 'employer' %}{{ ui.check(key ~ '-featured', 'featured', 'Marks the job as Featured', p.featured) }}{% endif %}
+    {{ ui.check(key ~ '-featured', 'featured', 'Marks the job as Featured', p.featured) }}
   </div>
   {{ ui.error() }}
   <button class="btn btn-primary" type="submit">{{ 'Save price' if p else 'Create price' }}</button>
 </form>
 {% endmacro %}
 {% block manage %}
-{% for who, name, rows in groups %}
 <section class="mb-10">
-  <h2 class="font-display font-semibold text-lg text-cream mb-3">{{ name }}</h2>
   <div class="space-y-3">
     {% for p in rows %}
     <div class="card p-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
           <p class="font-semibold text-navy break-words">{{ p.name }} <span class="chip {{ 'chip-mint' if p.active else 'chip-grey' }}">{{ 'On sale' if p.active else 'Off' }}</span></p>
-          <p class="text-sm text-ink/70">${{ p.price|money }} {{ currency_label }} · {{ p.days|period }}</p>
+          <p class="text-sm text-ink/70">${{ p.price|money }} AUD · {{ p.days|period }}</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <button type="button" class="btn btn-outline btn-sm" data-admin-post="/api/admin/prices/{{ p.id }}/active" data-body='{"active": {{ 'false' if p.active else 'true' }}}'>{{ 'Switch off' if p.active else 'Switch on' }}</button>
           <button type="button" class="btn btn-outline btn-sm !text-rose" data-admin-post="/api/admin/prices/{{ p.id }}/delete" data-confirm="Delete the price “{{ p.name }}”? People who already paid keep what they bought.">Delete</button>
         </div>
       </div>
-      <details class="mt-3"><summary class="cursor-pointer text-sm font-semibold text-indigo">Edit</summary>{{ form(p, who, 'p-' ~ p.id) }}</details>
+      <details class="mt-3"><summary class="cursor-pointer text-sm font-semibold text-indigo">Edit</summary>{{ form(p, 'p-' ~ p.id) }}</details>
     </div>
     {% else %}<p class="card p-5 text-sm text-ink/60">Nothing is on sale here.</p>{% endfor %}
-    <details class="card p-5"><summary class="cursor-pointer font-semibold text-navy">+ New price for {{ name|lower }}</summary>{{ form(none, who, 'new-' ~ who) }}</details>
+    <details class="card p-5"><summary class="cursor-pointer font-semibold text-navy">+ New price</summary>{{ form(none, 'new') }}</details>
   </div>
 </section>
-{% endfor %}
 {% endblock %}

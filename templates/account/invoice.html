@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ invoice.number }} — JOBFLEX{% endblock %}
+{% block head %}
+<style>
+  .jf-invoice { background: #fff; color: #1B1D33; border-radius: 16px; }
+  .jf-invoice p, .jf-invoice h1, .jf-invoice td, .jf-invoice th, .jf-invoice dt, .jf-invoice dd { color: #1B1D33; }
+  @media print {
+    .nx-side, .nx-topbar, .nx-shell-footer, #demo-controls, #jf-bot, #toast-container, .no-print { display: none !important; }
+    body, .nx-main { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto px-4 md:px-8 py-8 md:py-10">
+  <div class="flex items-center justify-between gap-3 mb-5 no-print">
+    <a href="{{ url_for('billing.overview') }}" class="nx-link text-sm"><i data-lucide="arrow-left" class="w-4 h-4"></i>Billing</a>
+    <button type="button" class="btn btn-primary btn-sm" onclick="window.print()"><i data-lucide="printer" class="w-4 h-4"></i>Print or save as PDF</button>
+  </div>
+  <article class="jf-invoice p-6 md:p-10">
+    <div class="flex items-start justify-between gap-4 flex-wrap">
+      <div>
+        <h1 class="font-display text-2xl font-bold">Invoice {{ invoice.number }}</h1>
+        <p class="text-sm mt-1">Date: {{ invoice.date }}</p>
+        <p class="text-sm">Status: {{ 'Demo, no money was taken' if not stripe_enabled and demo_enabled else 'Paid' }}</p>
+      </div>
+      <div class="text-sm">
+        <p class="font-bold">JOBFLEX PTY LTD</p>
+        <p>ACN 704 224 877</p>
+        <p>{{ support_email }}</p>
+      </div>
+    </div>
+    <div class="text-sm mt-8">
+      <p class="font-bold">Billed to</p>
+      <p>{{ company.registered_name or company.name }}</p>
+      {% if company.abn %}<p>Business number: {{ company.abn }}</p>{% endif %}
+      <p>{{ employer_user.email }}</p>
+    </div>
+    <table class="w-full text-sm text-left mt-8">
+      <thead><tr class="border-b border-grey-line"><th class="py-2">Item</th><th class="py-2 text-right">Amount ({{ currency }})</th></tr></thead>
+      <tbody><tr class="border-b border-grey-line"><td class="py-3">Job listing, 30 days: {{ invoice.job }}</td><td class="py-3 text-right">{{ '%.2f'|format(invoice.amount) }}</td></tr></tbody>
+      <tfoot><tr><th class="py-3">Total</th><th class="py-3 text-right">A${{ '%.2f'|format(invoice.amount) }}</th></tr></tfoot>
+    </table>
+    <p class="text-xs mt-8">This is a record of your payment. It is not a tax invoice. Contact us if you need one.</p>
+  </article>
+</div>
+{% endblock %}

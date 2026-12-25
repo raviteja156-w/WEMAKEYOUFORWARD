@@ -22,11 +22,11 @@ Names only. Real values never go in this file, in GitHub, in a chat or in an ema
 | 6 | `ADMIN_URL_PATH` | Secret part of the admin address | Generate: `python -c "import secrets;print('ops-'+secrets.token_hex(16))"` | **Yes** | **Key Vault** |
 | 7 | `ADMIN_ENCRYPTION_KEYS` | Encrypts admin sign-in secrets | Same command as 5, but a **different** value | **Yes** | **Key Vault** |
 | 8 | `ADMIN_SETUP_TOKEN` | Creates the first admin, once | See `docs/ADMIN_AUTH.md` | Until the first admin exists, then delete | **Key Vault** |
-| 9 | `STRIPE_SECRET_KEY` | Takes payments | Stripe -> Developers -> API keys | **Yes for paid jobs**: without it employers publish for free | **Key Vault** |
+| 9 | `STRIPE_SECRET_KEY` | Takes payments | Stripe -> Developers -> API keys | **Yes for paid jobs**: without it employers can't publish jobs (only demo mode publishes for free) | **Key Vault** |
 | 10 | `STRIPE_WEBHOOK_SECRET` | Proves a payment message came from Stripe | Stripe -> Developers -> Webhooks -> `https://<domain>/stripe/webhook` | Yes when 9 is set | **Key Vault** |
 | 11 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | Monitoring | Azure -> Application Insights -> Overview | Recommended | **Key Vault** |
 | 12 | `GROQ_API_KEY` | AI resume, interview and chat help | console.groq.com -> API Keys | Optional: built-in basic answers without it | **Key Vault** |
-| 13 | `SMTP_PASSWORD` (with `SMTP_HOST`, `SMTP_USER`, `MAIL_FROM`) | Admin security alerts by email | Your email provider | Optional | **Key Vault** (the others: App Settings) |
+| 13 | `SMTP_PASSWORD` (with `SMTP_HOST`, `SMTP_USER`, `MAIL_FROM`) | Sends emails: notifications (new applicant, message, application news), job alerts, admin security alerts | Your email provider | Recommended: without it nobody gets an email, only the bell | **Key Vault** (the others: App Settings) |
 
 Google sign-in has no key here: the Google client id and secret are entered in Supabase -> Authentication -> Providers.
 Sign-up and password emails are sent by Supabase. Its built-in sender is only for testing: before launch set your own
@@ -44,7 +44,7 @@ SMTP under Supabase -> Authentication -> Emails.
 | `WEB_CONCURRENCY` | `2` per CPU + 1 at most; `2` on a 1-CPU plan (default 4) | Recommended |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `true` (Azure installs `requirements.txt`) | **Yes on Azure** |
 | `JOBFLEX_DEMO_MODE` | empty. Never `1` on the live site | - |
-| `STRIPE_CURRENCY`, `JOB_POST_PRICE`, `SEEKER_PREMIUM_PRICE` | defaults `aud`, `29`, `19`. The two prices count only until the price is saved on the admin Prices page ([ADMIN_CONTROL.md](ADMIN_CONTROL.md)) | Optional |
+| `JOB_POST_PRICE` | default `29` (AUD). Counts only until the price is saved on the admin Prices page ([ADMIN_CONTROL.md](ADMIN_CONTROL.md)) | Optional |
 | `LOCATION_SCOPE` | `AU` or `WORLD`; an admin can change it later | Optional |
 | `ADMIN_ALLOWED_IPS` | only these addresses can open the admin pages | Optional |
 | `AUTH_RATE_LIMIT_PER_MINUTE`, `JOBS_CACHE_SECONDS`, `STATIC_MAX_AGE` | defaults `20`, `10`, `3600` | Optional |
@@ -62,7 +62,9 @@ No secrets. `AZURE_DEPLOY_ENABLED` (`true` switches deployment on), `AZURE_WEBAP
 
 ## One-time settings inside Supabase
 
-1. SQL Editor: run `supabase/migration_007_storage_and_shared_state.sql`. Then `supabase/migration_008_admin_control.sql`.
+1. SQL Editor: run `supabase/migration_007_storage_and_shared_state.sql`, then `supabase/migration_008_messages_alerts.sql`,
+   then `supabase/migration_008_admin_control.sql`. The site starts without the 008 files, but messages, notifications, job
+   alerts, interview times (messages_alerts), editable prices and full payment details (admin_control) need them.
 2. Authentication -> URL Configuration: Site URL = `PUBLIC_BASE_URL`; Redirect URLs:
    `/seeker/reset`, `/employer/reset`, `/seeker/google/callback`, `/employer/google/callback` on that domain.
 3. Optional, safer against email scanners that open links: Authentication -> Emails -> Reset password, use

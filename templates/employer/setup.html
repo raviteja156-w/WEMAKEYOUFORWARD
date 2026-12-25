@@ -78,8 +78,8 @@
       var res = await fetch('/api/employer/delete-account', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': meta ? meta.content : '' } });
       var data = await res.json();
       if (data.ok) { window.location.href = data.redirect || '/'; return; }
-      alert(data.error || 'Failed to delete account.');
-    } catch (e) { alert('Network error while deleting account.'); }
+      showToast(data.error || 'Your account could not be deleted. Please try again.', { icon: 'alert-circle' });
+    } catch (e) { showToast('No connection. Please try again.', { icon: 'alert-circle' }); }
     btn.disabled = false;
   });
 })();

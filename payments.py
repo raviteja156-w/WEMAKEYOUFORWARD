@@ -15,23 +15,29 @@ Security model
   webhook). Failed payments and refunds are recorded from the same webhook.
 * Fulfilment is idempotent: public.payments.stripe_session_id is UNIQUE, so the webhook and the success page can
   both run (or Stripe can retry) without publishing twice or double-counting revenue.
+* A payment is "paid" in public.payments only once it has been applied. If anything fails before that, the webhook
+  answers 500 so Stripe sends the event again, and the next attempt continues where the last one stopped.
 * JSON endpoints require the CSRF token (X-CSRF-Token header) and a same-origin request.
 * Secrets come only from the environment:  STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET  (+ optional
-  STRIPE_PUBLISHABLE_KEY, STRIPE_CURRENCY, SEEKER_PREMIUM_PRICE, PUBLIC_BASE_URL). Nothing is logged.
+  STRIPE_PUBLISHABLE_KEY, PUBLIC_BASE_URL). Nothing is logged.
 
-When STRIPE_SECRET_KEY is not set the app keeps its demo behaviour (no real payment), so it works locally.
+When STRIPE_SECRET_KEY is not set, jobs are published without payment in demo mode only (testing); a real site
+answers "payments are not available" instead.
 """
 import hmac
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+import time
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import urlparse
 
 from flask import Blueprint, abort, flash, jsonify, redirect, request, session, url_for
 
 import au_time
+import auth_common
 import data
+import job_alerts
 import job_store
 import price_plans
 from db import get_db, schema_missing
@@ -42,8 +48,13 @@ bp = Blueprint("payments", __name__)
 
 KIND_JOB = "job_package"
 KIND_JOB_BULK = "job_bulk"
-KIND_PREMIUM = "seeker_premium"
+KINDS = (KIND_JOB, KIND_JOB_BULK)
 JOB_CURRENCY = "aud"          # job posts are always charged in Australian dollars
+
+# payments.status while a payment is being applied: "processing:<unix time>", then "paid" or "failed".
+WAIT_SECONDS = 5              # the webhook and the success page usually arrive together: let the first one finish
+STALE_SECONDS = 300           # "processing" for longer than this means that worker died; another may take over
+
 
 
 # ------------------------------------------------------------------ config --
@@ -56,22 +67,16 @@ def enabled():
     return key.startswith(("sk_live_", "sk_test_", "rk_live_", "rk_test_"))
 
 
+def free_publishing():
+    """Testing only: publish without payment. A real site with a missing or mistyped Stripe key must not give jobs away."""
+    return not enabled() and auth_common.demo_enabled()
+
+
+UNAVAILABLE = "Online payments are not available right now, so this job can't be published yet. It is saved as a draft."
+
+
 def webhook_secret():
     return (os.environ.get("STRIPE_WEBHOOK_SECRET") or "").strip()
-
-
-def currency():
-    cur = (os.environ.get("STRIPE_CURRENCY") or "aud").strip().lower()
-    return cur if len(cur) == 3 and cur.isalpha() else "aud"
-
-
-def currency_label():
-    return currency().upper()
-
-
-def premium_price():
-    """Built-in Premium price. Checkouts opened before plans were editable carry no price of their own."""
-    return price_plans._env_premium_price()
 
 
 def _minor(amount):
@@ -144,52 +149,85 @@ def guard_json():
 
 
 # ------------------------------------------------------------ persistence --
-class Busy(Exception):
-    """Another request is applying this payment right now (or did not finish): try again in a moment."""
+class NotApplied(Exception):
+    """A paid session could not be applied (yet). Stripe must send it again."""
 
 
-STALE_AFTER = timedelta(minutes=2)      # a claim this old was abandoned (server restarted while applying it)
-_NEW_COLUMNS = ("payment_intent", "confirmed_by", "description", "quantity", "updated_at")     # migration_008
+APPLIED = ("paid", "refunded", "part_refunded")
+_DETAILS = ("payment_intent", "confirmed_by", "description", "quantity", "updated_at")     # migration_008_admin_control
 
 
 def _now():
     return datetime.now(timezone.utc)
 
 
-def _claim(session_id, kind, amount, cur, employer_id=None, seeker_id=None, job_id=None, package_id=None,
-           payment_intent=None, source=None, description=None, quantity=1):
-    """Insert the payment row. True: this call must apply the purchase. False: already applied. A time (text): an
-    attempt that started then did not finish; continue it, skipping what it already did.
-    Raises Busy while another request is applying it. Any other database error is raised, so Stripe tries again."""
-    row = {"stripe_session_id": session_id, "kind": kind, "status": "processing", "amount": float(amount),
-           "currency": cur, "employer_id": employer_id, "seeker_id": seeker_id, "job_id": job_id, "package": package_id,
-           "payment_intent": payment_intent, "confirmed_by": source, "description": description, "quantity": quantity,
-           "created_at": _now().isoformat(), "updated_at": _now().isoformat()}
+def _claim(session_id, kind, amount, cur, employer_id=None, job_id=None, package_id=None, **details):
+    """Reserve a paid session for this call. Returns (reservation, None), or (reservation, time) to continue an attempt
+    that started then and did not finish, or None if the session was already applied.
+    Raises if it cannot be recorded or another worker is still applying it."""
+    mine = f"processing:{int(time.time())}"
+    row = {
+        "stripe_session_id": session_id, "status": mine,
+        # A bulk order is several job packages; older databases have no separate kind for it. See "quantity".
+        "kind": KIND_JOB if kind == KIND_JOB_BULK else kind,
+        "amount": float(amount), "currency": cur, "employer_id": employer_id,
+        "job_id": job_id, "package": package_id, "created_at": _now().isoformat(),
+    }
     try:
+        _insert_payment(row, {**details, "updated_at": _now().isoformat()})
+        return mine, None
+    except Exception as exc:
+        if getattr(exc, "code", None) != "23505":       # 23505 = this session already has a row
+            raise
+    deadline = time.monotonic() + WAIT_SECONDS
+    while True:
+        rows = get_db().table("payments").select("status,created_at").eq("stripe_session_id", session_id) \
+            .limit(1).execute().data
+        status = rows[0]["status"] if rows else ""
+        if status in APPLIED:
+            return None
+        started = status.partition(":")[2]
+        if status == "failed" or (started.isdigit() and time.time() - int(started) > STALE_SECONDS):
+            if _set_status(session_id, status, mine):
+                return mine, str(rows[0]["created_at"])
+        if time.monotonic() >= deadline:
+            raise NotApplied("another worker is applying this payment")
+        time.sleep(0.5)
+
+
+def _insert_payment(row, details):
+    try:
+        get_db().table("payments").insert({**row, **details}).execute()
+    except Exception as exc:
+        if not schema_missing(exc):
+            raise
+        log.error("Payment details not saved in full - run supabase/migration_008_admin_control.sql")
         get_db().table("payments").insert(row).execute()
-        return True
-    except Exception as exc:
-        if _duplicate(exc):
-            return _take_over(session_id)
-        if not schema_missing(exc) and getattr(exc, "code", "") != "23514":
-            raise
-    log.error("Payment details not saved in full - run supabase/migration_008_admin_control.sql")
+
+
+def _set_status(session_id, old, new):
+    """Change the status only if nobody else changed it first. Returns True if this call made the change."""
+    return bool(get_db().table("payments").update({"status": new})
+                .eq("stripe_session_id", session_id).eq("status", old).execute().data)
+
+
+def _apply(session_id, kind, amount, cur, action, **details):
+    """Run `action(since)` once for this paid session. On failure the payment stays open for the next attempt.
+    `since` is when an interrupted earlier attempt started, or None. Returns False if it was already applied."""
+    claim = _claim(session_id, kind, amount, cur, **details)
+    if not claim:
+        return False
+    mine, since = claim
     try:
-        old = {k: v for k, v in row.items() if k not in _NEW_COLUMNS}
-        get_db().table("payments").insert({**old, "status": "paid"}).execute()
-    except Exception as exc:
-        if _duplicate(exc):
-            return False
-        if not schema_missing(exc) and getattr(exc, "code", "") != "23514":
-            raise
-        # Table missing (migration 005 not run) or bulk payments not allowed yet (008): apply it anyway.
-        log.error("payments table write failed (%s)", type(exc).__name__)
+        action(since)
+    except Exception:
+        try:
+            _set_status(session_id, mine, "failed")
+        except Exception as exc:                        # still "processing": taken over after STALE_SECONDS
+            log.error("Stripe session %s could not be marked as failed (%s)", session_id, type(exc).__name__)
+        raise
+    _set_status(session_id, mine, "paid")
     return True
-
-
-def _duplicate(exc):
-    text = str(exc).lower()
-    return getattr(exc, "code", "") == "23505" or "duplicate" in text or "23505" in text
 
 
 def _payment_row(session_id):
@@ -197,35 +235,14 @@ def _payment_row(session_id):
     return rows[0] if rows else None
 
 
-def _take_over(session_id):
-    row = _payment_row(session_id)
-    if not row or row.get("status") != "processing":
-        return False
-    limit = (_now() - STALE_AFTER).isoformat()
-    won = get_db().table("payments").update({"updated_at": _now().isoformat()}).eq("stripe_session_id", session_id) \
-        .eq("status", "processing").lt("updated_at", limit).execute().data
-    if not won:
-        raise Busy()
-    return str(row["created_at"])
-
-
 def _update_payment(session_id, **values):
+    """Details for the admin's payment list; they never decide whether a purchase is applied."""
     try:
         get_db().table("payments").update({**values, "updated_at": _now().isoformat()}) \
             .eq("stripe_session_id", session_id).execute()
     except Exception as exc:
         if not schema_missing(exc):
             raise
-
-
-def _release(session_id):
-    """Applying the purchase failed: let the next attempt take over at once. The row stays, because its start time
-    tells that attempt which jobs were already published."""
-    try:
-        get_db().table("payments").update({"updated_at": "2000-01-01T00:00:00+00:00"}) \
-            .eq("stripe_session_id", session_id).eq("status", "processing").execute()
-    except Exception as exc:                  # still unreachable: _take_over() picks it up after STALE_AFTER
-        log.error("Payment claim not released (%s)", type(exc).__name__)
 
 
 def _publish_job(employer_id, job_id, pkg):
@@ -244,11 +261,14 @@ def publish_paid_jobs(employer_id, job_ids, pkg, since=None):
     live = 0
     for job_id in job_ids:
         job = job_store.get_job(job_id) if since else None
-        published = bool(job and job.get("employer_id") == employer_id and _at_or_after(job.get("live_from"), since))
+        published = bool(job and job.get("employer_id") == employer_id and
+                         _at_or_after(job.get("live_from") or job.get("published_at"), since))
         if published or _publish_job(employer_id, job_id, pkg):
             if job_id not in ordered:
                 job_store.record_order(employer_id, job_id, pkg)
             live += 1
+    if live:
+        job_alerts.start()
     return live
 
 
@@ -264,17 +284,15 @@ def _plain(obj):
     return {k: (_plain(v) if hasattr(v, "to_dict") else v) for k, v in dict(obj or {}).items()}
 
 
-def _agreed(md, kind):
+def _agreed(md):
     """What the customer agreed to buy: {"id", "name", "price", "days", "featured"}, from the Checkout Session itself.
-    Sessions created before plans were editable carry no price; they are held to the built-in one."""
+    Sessions created before prices were editable carry no price; they are held to the built-in one."""
     if md.get("unit"):
         cents, days = int(md["unit"]), int(md.get("days") or 0)
         if cents <= 0 or not md.get("package"):
             return None
         return {"id": md["package"], "name": md.get("plan_name") or "", "price": number(Decimal(cents) / 100),
                 "days": days or None, "featured": md.get("featured") == "1"}
-    if kind == KIND_PREMIUM:
-        return {"id": "premium", "name": "Premium", "price": number(premium_price()), "days": None, "featured": False}
     return data.STANDARD_PACKAGE if md.get("package") in (None, "", data.STANDARD_PACKAGE["id"]) else None
 
 
@@ -285,75 +303,47 @@ def _title(job_id):
 
 def fulfill(cs, source="return_page"):
     """Verify a Checkout Session object fetched from / signed by Stripe and apply it. Returns (ok, kind).
-    source: "webhook" (signature checked) or "return_page". Raises when the database is not reachable."""
+    ok is True only when the purchase has been applied, by this call or an earlier one.
+    source: "webhook" (signature checked) or "return_page"."""
     cs = _plain(cs)
     md = dict(cs.get("metadata") or {})
-    sid = cs.get("id")
-    if cs.get("payment_status") != "paid" or cs.get("status") != "complete" or not sid:
-        return False, None
-    kind = md.get("kind")
-    if kind not in (KIND_JOB, KIND_JOB_BULK, KIND_PREMIUM):
+    sid, kind = cs.get("id"), md.get("kind")
+    if cs.get("payment_status") != "paid" or cs.get("status") != "complete" or not sid or kind not in KINDS:
         return False, None
     cur = (cs.get("currency") or "").lower()
-    expected_cur = md.get("currency") or (JOB_CURRENCY if kind in (KIND_JOB, KIND_JOB_BULK) else currency())
-    if cur != expected_cur:
+    if cur != JOB_CURRENCY:
         log.error("Stripe session %s has unexpected currency", sid)
         return False, None
     try:
-        pkg = _agreed(md, kind)
-        job_ids = parse_job_ids(md.get("job_id") if kind == KIND_JOB else md.get("job_ids") or "") \
-            if kind != KIND_PREMIUM else []
-        owner = int(md.get("seeker_id" if kind == KIND_PREMIUM else "employer_id"))
+        pkg, employer_id = _agreed(md), int(md.get("employer_id"))
+        job_ids = parse_job_ids(md.get("job_id" if kind == KIND_JOB else "job_ids") or "")
     except (TypeError, ValueError, ArithmeticError):
         log.error("Stripe session %s has malformed metadata", sid)
         return False, None
-    count = 1 if kind == KIND_PREMIUM else len(job_ids)
+    count = len(job_ids)
     if not pkg or not count or cs.get("amount_total") != _minor(pkg["price"]) * count:
         log.error("Stripe session %s amount/plan mismatch", sid)
         return False, None
 
+    def publish(since):
+        if publish_paid_jobs(employer_id, job_ids, pkg, since) != count:
+            raise NotApplied("a paid job was not found")
+
     pi = _intent_id(cs)
-    amount = Decimal(str(pkg["price"])) * count
-    claim = dict(package_id=pkg["id"], payment_intent=pi, source=source, quantity=count)
-    job_store.refresh()                          # the job may have been created on another server a moment ago
-    if kind == KIND_PREMIUM:
-        claim.update(seeker_id=owner, description=pkg["name"] or "Premium")
-    else:
-        claim.update(employer_id=owner, job_id=job_ids[0] if job_store.get_job(job_ids[0]) else None,
-                     description=_title(job_ids[0]) if count == 1 else f"{count} job ads (bulk upload)")
-    claimed = _claim(sid, kind, amount, cur, **claim)
-    since = claimed if isinstance(claimed, str) else None
-    if not claimed:
-        if source == "webhook":
-            _update_payment(sid, confirmed_by=source, payment_intent=pi)
-            _forget_failure(pi)
-        return True, kind
     try:
-        if kind == KIND_PREMIUM:
-            _give_premium(owner, md, pkg, since)
-            applied = True
-        else:
-            applied = bool(publish_paid_jobs(owner, job_ids, pkg, since))
-    except Exception:
-        _release(sid)
-        raise
-    _update_payment(sid, status="paid", **({"confirmed_by": source} if source == "webhook" else {}))
-    _forget_failure(pi)
-    return (True, kind) if applied else (False, None)
-
-
-def _give_premium(seeker_id, md, pkg, since=None):
-    import seeker_store
-    if since and pkg["days"]:                 # did the interrupted attempt already give these days?
-        until = au_time.parse((seeker_store.get_seeker(seeker_id) or {}).get("plan_until"))
-        given = au_time.parse(since) + timedelta(days=pkg["days"])
-        # Only when that is certain (Premium started with this payment). In doubt the customer gets the paid days.
-        if until and given <= until <= given + STALE_AFTER:
-            return
-    if md.get("unit"):
-        seeker_store.grant_premium(seeker_id, pkg["name"], pkg["days"])
-    else:
-        seeker_store.update_seeker(seeker_id, plan="premium")
+        job_store.refresh()                          # the job may have been created on another server a moment ago
+        _apply(sid, kind, Decimal(str(pkg["price"])) * count, cur, publish, employer_id=employer_id,
+               job_id=job_ids[0] if job_store.get_job(job_ids[0]) else None, package_id=pkg["id"],
+               payment_intent=pi, confirmed_by=source, quantity=count,
+               description=_title(job_ids[0]) if count == 1 else f"{count} job ads (bulk upload)")
+        if source == "webhook":                      # also when the return page or an earlier attempt came first
+            _update_payment(sid, confirmed_by=source, payment_intent=pi)
+        _forget_failure(pi)
+    except Exception as exc:
+        log.error("Stripe session %s is paid but was not applied (%s, code %s)", sid, type(exc).__name__,
+                  getattr(exc, "code", None))
+        return False, None
+    return True, kind
 
 
 # ------------------------------------------- failed payments and refunds --
@@ -381,28 +371,25 @@ def _by_intent(pi):
 def record_failure(pi, md, cents, cur):
     """A payment that did not go through (webhook only). One row per purchase attempt, keyed by the PaymentIntent."""
     kind = (md or {}).get("kind")
-    if not pi or kind not in (KIND_JOB, KIND_JOB_BULK, KIND_PREMIUM) or _by_intent(pi):
+    if not pi or kind not in KINDS or _by_intent(pi):
         return
     def whole(key):
         try:
             return int(md.get(key) or 0) or None
         except (TypeError, ValueError):
             return None
-    employer_id, seeker_id = whole("employer_id"), whole("seeker_id")
+    employer_id = whole("employer_id")
     if employer_id:
         from db import get_employer
         employer_id = employer_id if get_employer(employer_id) else None
-    if seeker_id:
-        import seeker_store
-        seeker_id = seeker_id if seeker_store.get_seeker(seeker_id) else None
     job_ids = parse_job_ids(md.get("job_id") or md.get("job_ids") or "")
     job = job_store.get_job(job_ids[0]) if job_ids else None
-    row = {"stripe_session_id": pi, "payment_intent": pi, "kind": kind, "status": "failed",
+    row = {"stripe_session_id": pi, "payment_intent": pi, "kind": KIND_JOB, "status": "failed",
            "amount": float(Decimal(int(cents or 0)) / 100), "currency": (cur or "").lower() or JOB_CURRENCY,
-           "employer_id": employer_id, "seeker_id": seeker_id, "job_id": job["id"] if job else None,
+           "employer_id": employer_id, "job_id": job["id"] if job else None,
            "package": md.get("package"), "confirmed_by": "webhook", "quantity": max(1, len(job_ids)),
-           "description": (md.get("plan_name") or "Premium") if kind == KIND_PREMIUM else
-           (f"{len(job_ids)} job ads (bulk upload)" if len(job_ids) > 1 else _title(job_ids[0]) if job_ids else "Job ad"),
+           "description": f"{len(job_ids)} job ads (bulk upload)" if len(job_ids) > 1 else
+           _title(job_ids[0]) if job_ids else "Job ad",
            "updated_at": _now().isoformat()}
     try:
         get_db().table("payments").upsert(row, on_conflict="stripe_session_id").execute()
@@ -413,7 +400,7 @@ def record_failure(pi, md, cents, cur):
 
 
 def record_refund(charge):
-    """Stripe reported a refund: mark the payment. (The job ad or plan itself is left for the admin to decide.)"""
+    """Stripe reported a refund: mark the payment. (The job ad itself is left for the admin to decide.)"""
     pi, back, total = _intent_id(charge), int(charge.get("amount_refunded") or 0), int(charge.get("amount") or 0)
     if not pi or back <= 0:
         return
@@ -472,7 +459,8 @@ def create_job_session(employer, job_id, pkg):
     job = job_store.get_job(job_id) or {}
     return _create(employer, "employer", _terms(KIND_JOB, pkg, JOB_CURRENCY, employer_id=employer["id"], job_id=job_id),
                    1, "JOBFLEX job post", _listing(pkg),
-                   url_for("checkout", package=pkg["id"], job_id=job_id) + "&cancelled=1", salt=job.get("live_until") or "")
+                   url_for("checkout", package=pkg["id"], job=job_id) + "&cancelled=1",
+                   salt=job.get("live_until") or job.get("published_at") or "")
 
 
 def create_bulk_session(employer, job_ids, pkg):
@@ -481,13 +469,6 @@ def create_bulk_session(employer, job_ids, pkg):
     return _create(employer, "employer", _terms(KIND_JOB_BULK, pkg, JOB_CURRENCY, employer_id=employer["id"], job_ids=ids),
                    len(job_ids), "JOBFLEX job post (bulk upload)", _listing(pkg) + ", per job",
                    url_for("employer_dashboard") + "?bulk_cancelled=1")
-
-
-def create_premium_session(seeker, pkg=None):
-    pkg = pkg or price_plans.seeker_plan(fresh=True)
-    return _create(seeker, "seeker", _terms(KIND_PREMIUM, pkg, currency(), seeker_id=seeker["id"]), 1,
-                   f"JOBFLEX {pkg['name']} (job seeker)", f"{pkg['days']} days" if pkg.get("days") else "",
-                   url_for("seeker.upgrade") + "?cancelled=1", salt=seeker.get("plan_until") or "")
 
 
 # ------------------------------------------------------------------ routes --
@@ -519,8 +500,10 @@ def api_job_checkout():
     if not employer:
         return jsonify({"ok": False, "error": "Please log in as an employer."}), 401
     guard_json()
-    if not enabled():
+    if free_publishing():
         return jsonify({"ok": True, "stripe": False})          # demo mode: caller falls back to /api/checkout
+    if not enabled():
+        return jsonify({"ok": False, "error": UNAVAILABLE}), 503
     payload = request.get_json(silent=True) or {}
     pkg, problem = plan_for_checkout(payload)
     if problem:
@@ -568,6 +551,8 @@ def api_bulk_checkout():
         return problem
     total = bulk_total(len(job_ids), pkg)
     summary = {"count": len(job_ids), "unit_price": pkg["price"], "total": float(total), "currency": JOB_CURRENCY.upper()}
+    if not enabled() and not free_publishing():
+        return jsonify({"ok": False, "error": UNAVAILABLE}), 503
     if not enabled():
         # Demo mode (no Stripe key on this server): publish straight away, exactly like the single-job demo checkout.
         live = publish_paid_jobs(employer["id"], job_ids, pkg)
@@ -583,7 +568,6 @@ def api_bulk_checkout():
 @bp.get("/payments/success")
 def success():
     from employer_auth import current_employer
-    from seeker_auth import current_seeker
     sid = (request.args.get("session_id") or "").strip()
     if not enabled() or not sid.startswith("cs_") or len(sid) > 255:
         return redirect(url_for("index"))
@@ -593,19 +577,13 @@ def success():
         flash("We couldn't confirm that payment. If you were charged, it will be applied automatically.", "error")
         return redirect(url_for("index"))
     md = dict(cs.get("metadata") or {})
-    employer, seeker = current_employer(), current_seeker()
-    owner_ok = ((md.get("kind") in (KIND_JOB, KIND_JOB_BULK) and employer and str(employer["id"]) == md.get("employer_id")) or
-                (md.get("kind") == KIND_PREMIUM and seeker and str(seeker["id"]) == md.get("seeker_id")))
-    if not owner_ok:
+    employer = current_employer()
+    if md.get("kind") not in KINDS or not employer or str(employer["id"]) != md.get("employer_id"):
         abort(403)
-    try:
-        ok, kind = fulfill(cs)
-    except Exception as exc:                    # Busy, or the database is not reachable: the webhook applies it
-        log.warning("Payment not applied on the return page (%s)", type(exc).__name__)
-        ok, kind = False, None
+    ok, kind = fulfill(cs)
     if not ok:
         flash("Your payment is still processing. We'll apply it as soon as Stripe confirms it.", "info")
-        return redirect(url_for("employer_dashboard" if md.get("kind") in (KIND_JOB, KIND_JOB_BULK) else "seeker.upgrade"))
+        return redirect(url_for("employer_dashboard"))
     if kind == KIND_JOB:
         job = job_store.get_job(md.get("job_id"))
         if job and not job_store.is_live(job):
@@ -613,12 +591,9 @@ def success():
         else:
             flash("Payment received - your job is live.", "success")
         return redirect(url_for("employer_dashboard"))
-    if kind == KIND_JOB_BULK:
-        count = len(parse_job_ids(md.get("job_ids") or ""))
-        flash(f"Payment received - your {count} jobs are live.", "success")
-        return redirect(url_for("employer_dashboard"))
-    flash("Payment received - you're on Premium. All your matching jobs are unlocked.", "success")
-    return redirect(url_for("seeker.matches"))
+    count = len(parse_job_ids(md.get("job_ids") or ""))
+    flash(f"Payment received - your {count} jobs are live.", "success")
+    return redirect(url_for("employer_dashboard"))
 
 
 @bp.post("/stripe/webhook")
@@ -649,7 +624,9 @@ WEBHOOK_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_
 
 def _handle_event(kind, obj):
     if kind in WEBHOOK_EVENTS[:2]:
-        fulfill(obj, source="webhook")
+        ours = (obj.get("metadata") or {}).get("kind") in KINDS
+        if not fulfill(obj, source="webhook")[0] and ours and obj.get("payment_status") == "paid":
+            raise NotApplied("paid, but not applied")
     elif kind == "checkout.session.async_payment_failed":
         record_failure(_intent_id(obj), obj.get("metadata") or {}, obj.get("amount_total"), obj.get("currency"))
     elif kind == "payment_intent.payment_failed":

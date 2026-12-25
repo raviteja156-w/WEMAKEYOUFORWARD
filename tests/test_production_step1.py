@@ -303,7 +303,10 @@ def test_interview_plan_is_shared_between_servers(fake_db):
 
 def test_short_ai_interview_plan_is_completed():
     import groq_service
-    reply = json.dumps({"days": [{"day": 1, "title": "Only one"}]})
+    reply = json.dumps({"days": [{"day": 1, "title": "Only one", "focus_area": "Care", "handwritten_note": "Be calm.",
+                                  "mock_questions": [{"q": "Why nursing?", "a": "Tell a story."}],
+                                  "diagnostic_quiz": [{"question": "First?", "options": ["Ask", "Leave"],
+                                                       "correct_index": 0, "explanation": "Always ask."}]}]})
     with mock.patch.object(groq_service, "call_groq", return_value=(reply, None)):
         plan = next(getattr(groq_service, n) for n in dir(groq_service) if n.startswith("generate_interview"))
         days = plan("Nurse", target_days=3)["days"]

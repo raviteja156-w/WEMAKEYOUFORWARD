@@ -91,18 +91,22 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
     const rows = [
       ['Job title', fd.get('title')], ['Location', fd.get('location')], ['Industry', fd.get('industry')],
       ['Employment type', fd.get('type')], ['Work mode', fd.get('mode')], ['Experience', fd.get('experience')],
-      ['Salary', salary], ['Closing date', fd.get('closing_date')], ['Key skills', fd.get('skills')],
+      ['Salary', salary], ['Closing date', fd.get('closing_date') || '30 days after payment'], ['Key skills', fd.get('skills')],
+      ['Description', fd.get('description')], ['Responsibilities', fd.get('responsibilities')],
+      ['Requirements', fd.get('requirements')], ['Benefits', fd.get('benefits')],
     ];
     box.innerHTML = '';
     rows.forEach(([k, v]) => {
       const dt = document.createElement('dt'); dt.className = 'text-ink/50'; dt.textContent = k;
-      const dd = document.createElement('dd'); dd.className = 'text-navy font-medium break-words';
+      const dd = document.createElement('dd'); dd.className = 'text-navy font-medium break-words whitespace-pre-line';
       dd.textContent = (v || '').toString().trim() || '—';
       box.append(dt, dd);
     });
   }
 
   function validateStep(step) {
+    const invalid = [...form.querySelectorAll(`[data-step="${step}"] :is(input, textarea, select)`)]
+      .find((el) => el.name !== 'title' && !el.checkValidity());
     if (step === 1) {
       const title = form.querySelector('input[name=title]');
       const errorEl = form.querySelector('[data-error=title]');
@@ -114,7 +118,12 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
       }
       errorEl.classList.add('hidden');
       title.classList.remove('border-rose');
+      if (!new FormData(form).get('location')) {
+        showToast('Choose the job location.', { icon: 'map-pin' });
+        return false;
+      }
     }
+    if (invalid) { invalid.reportValidity(); return false; }
     return true;
   }
 

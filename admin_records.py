@@ -1,4 +1,4 @@
-"""What the admin pages show and change: payments, paid time, jobs, applications and job seekers' plans.
+"""What the admin pages show and change: payments, paid time, jobs and applications.
 
 Only admin_manage.py calls this, after the permission checks. Input that is not valid raises FormError with a
 sentence the admin can act on. Database errors are raised, never shown as an empty list.
@@ -55,6 +55,7 @@ def pages(total, size=PAGE_SIZE):
 # ------------------------------------------------------------ payments --
 PAYMENT_FILTERS = {"": "All", "paid": "Paid", "waiting": "Waiting for Stripe", "failed": "Failed",
                    "refunded": "Refunded", "older": "Older records"}
+# seeker_premium: sold until December 2026, only old payments have it
 KINDS = {"job_package": "Job ad", "job_bulk": "Bulk job ads", "seeker_premium": "Premium plan"}
 
 
@@ -62,14 +63,16 @@ def payment_state(row):
     """(label, colour). "Paid" is only said when Stripe's signed webhook reported the payment."""
     status = row.get("status")
     if status == "failed":
-        return "Failed", "rose"
+        # A failed attempt is stored under its PaymentIntent. A checkout (cs_) was paid; publishing the job failed.
+        paid = str(row.get("stripe_session_id") or "").startswith("cs_")
+        return ("Paid, but the job is not online", "rose") if paid else ("Failed", "rose")
     if status == "refunded":
         return "Refunded", "grey"
     if status == "part_refunded":
         return "Partly refunded", "amber"
     if row.get("confirmed_by") == "webhook" and status == "paid":
         return "Paid", "mint"
-    if row.get("confirmed_by") or status == "processing":
+    if row.get("confirmed_by") or str(status).startswith("processing"):
         return "Waiting for Stripe", "amber"
     return "Older record", "grey"
 
@@ -79,7 +82,7 @@ def _payment_query(which, **select):
     if which == "paid":
         q = q.eq("status", "paid").eq("confirmed_by", "webhook")
     elif which == "waiting":
-        q = q.in_("status", ["paid", "processing"]).eq("confirmed_by", "return_page")
+        q = q.eq("confirmed_by", "return_page").neq("status", "failed").neq("status", "refunded").neq("status", "part_refunded")
     elif which == "failed":
         q = q.eq("status", "failed")
     elif which == "refunded":
@@ -109,7 +112,7 @@ def payments_page(which="", page=1):
         r["who"], r["email"] = person["name"] or person["email"], person["email"] if person["name"] else ""
         r["side"] = "Job seeker" if side == "seeker" else "Employer"
         r["what"] = r.get("description") or KINDS.get(r.get("kind"), "")
-        r["kind_label"] = KINDS.get(r.get("kind"), r.get("kind"))
+        r["kind_label"] = "Bulk job ads" if (r.get("quantity") or 1) > 1 else KINDS.get(r.get("kind"), r.get("kind"))
         r["state"], r["colour"] = payment_state(r)
         r["reference"] = r.get("payment_intent") or r.get("stripe_session_id")
     return {"rows": rows, "total": res.count or 0, "ready": True}
@@ -133,14 +136,12 @@ def payment_totals():
 
 
 # ---------------------------------------------------- plans and end dates --
-PLAN_FILTERS = {"": "All", "soon": "Due soon", "overdue": "Overdue", "ok": "On time", "none": "No end date"}
+PLAN_FILTERS = {"": "All", "soon": "Due soon", "overdue": "Overdue", "ok": "On time"}
 
 
 def _due(until):
     """(state, label, colour) for an end date. Nothing renews by itself: at the end the customer has to pay again."""
     left = job_store._days_left(until)
-    if left is None:
-        return "none", "No end date", "grey"
     if left == 0:
         return "overdue", "Overdue", "rose"
     return ("soon", "Due soon", "amber") if left <= DUE_SOON_DAYS else ("ok", "On time", "mint")
@@ -153,41 +154,23 @@ def _with_due(row):
 
 
 def _by_end(rows):
-    """Running out first; then what is already over (newest first); then without an end date."""
-    order = {"soon": 0, "ok": 1, "overdue": 2, "none": 3}
-    key = lambda r: au_time.parse(r["until"]).timestamp() if r["until"] else 0     # noqa: E731
+    """Running out first; then what is already over (newest first)."""
+    order = {"soon": 0, "ok": 1, "overdue": 2}
+    key = lambda r: au_time.parse(r["until"]).timestamp()     # noqa: E731
     return sorted(rows, key=lambda r: (order[r["state"]], -key(r) if r["state"] == "overdue" else key(r)))
 
 
 def job_plans():
     """Every paid job ad: who, since when, until when."""
     import price_plans
-    jobs = [j for j in job_store.all_jobs() if j["status"] == "Approved" and not j.get("is_demo")]
+    jobs = [j for j in job_store.all_jobs() if j.get("ends_at")]
     names = {p["id"]: p["name"] for p in price_plans.plans(include_off=True)}
     people = _employers(j.get("employer_id") for j in jobs)
     return _by_end([_with_due({
         "id": j["id"], "title": j["title"], "who": j["company"],
         "email": (people.get(j.get("employer_id")) or {}).get("email", ""),
-        "plan": names.get(j.get("package"), "Job ad"), "since": j.get("live_from") or j.get("created_at"),
-        "until": j.get("live_until")}) for j in jobs])
-
-
-def seeker_plans():
-    """Every job seeker with Premium, also when the paid time is over."""
-    base = "id,email,full_name,created_at,plan"
-    def read(columns):
-        return job_store._all_rows(lambda: get_db().table("seekers").select(columns).eq("plan", "premium").order("id"))
-    try:
-        rows = read(base + ",plan_name,plan_from,plan_until")
-    except Exception as exc:
-        if not schema_missing(exc):
-            raise
-        rows = read(base)
-    rows = [encryption.decrypt_row("seekers", r) for r in rows]
-    return _by_end([_with_due({
-        "id": r["id"], "who": (r.get("full_name") or "").strip() or r["email"], "email": r["email"],
-        "plan": r.get("plan_name") or "Premium", "since": r.get("plan_from"), "until": r.get("plan_until")})
-        for r in rows])
+        "plan": names.get(j.get("package"), "Job ad"), "since": j.get("live_from") or job_store.went_live_at(j),
+        "until": j["ends_at"]}) for j in jobs])
 
 
 def _date(value, field, label):
@@ -201,28 +184,6 @@ def _date(value, field, label):
     if not when or not 2020 <= when.year <= date.today().year + 10:
         raise FormError(f"{label}: choose a real date.", field)
     return when.isoformat()
-
-
-def save_seeker_plan(seeker_id, form):
-    row = seeker_store._one("seekers", id=seeker_id)
-    if not row:
-        return None
-    plan = form.get("plan")
-    if plan == "free":
-        seeker_store.set_free(seeker_id)
-    elif plan == "premium":
-        until = _date(form.get("until"), "until", "End date")
-        had = row.get("plan") == "premium"
-        if had and until and until == au_time.day(row.get("plan_until")):
-            until = row["plan_until"]                                # same day: keep the exact time
-        else:
-            until = au_time.end_of_day(until) if until else None
-        seeker_store.update_seeker(
-            seeker_id, plan="premium", plan_until=until, plan_name=(row.get("plan_name") if had else None) or "Premium",
-            plan_from=(row.get("plan_from") if had else None) or job_store._now().isoformat())
-    else:
-        raise FormError("Choose Free or Premium.", "plan")
-    return plan
 
 
 def find_seeker(email):
@@ -345,6 +306,8 @@ def clean_job(form, current=None):
     if not current or company != current.get("company"):
         values["company_initials"], values["company_color"] = db.company_look(company)
     _end_date(values, form, current or {})
+    if values["status"] == "Approved" and not job_store.is_live(current):
+        values["published_at"] = job_store._now().isoformat()
     return values
 
 
@@ -354,6 +317,8 @@ def _end_date(values, form, current):
         return                                                       # not changed: keep the exact time
     if until:
         values["live_until"] = au_time.end_of_day(until)
+        if (values["closing_date"] or "") == str(current.get("closing_date") or "")[:10] and (values["closing_date"] or until) < until:
+            values["closing_date"] = until                           # only the end was moved: applications stay open too
         if values["status"] == "Approved" and not current.get("live_from"):
             values["live_from"] = job_store._now().isoformat()
     elif values["status"] == "Approved" and not (current.get("status") == "Approved" and not current.get("live_until")):
@@ -374,8 +339,8 @@ def save_job(form, job_id=None):
 
 
 # -------------------------------------------------------- applications --
-APPLICATION_STAGES = job_store.STAGES + ["Rejected"]
-STAGE_COLOURS = {"New": "indigo", "Shortlisted": "mint", "Interview": "amber", "Hired": "mint", "Rejected": "rose"}
+APPLICATION_STAGES = job_store.STAGES
+STAGE_COLOURS = {"New": "indigo", "Shortlisted": "mint", "Interview": "amber", "Offer": "mint", "Hired": "mint", "Rejected": "rose"}
 
 
 def _stage(row):
@@ -384,9 +349,7 @@ def _stage(row):
 
 def _stage_values(stage):
     """What to store: the employer sees `stage` on their board, the job seeker sees `status`."""
-    if stage == "Rejected":
-        return {"status": "Rejected"}
-    return {"stage": stage, "status": job_store.STAGE_TO_STATUS.get(stage, "Interview")}
+    return {"stage": stage, "status": job_store.STAGE_TO_STATUS[stage]}
 
 
 def applications_page(stage="", seeker_id=None, job_id=None, page=1):

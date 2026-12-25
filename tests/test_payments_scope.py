@@ -22,9 +22,9 @@ def _session(**over):
 
 class FulfilmentTests(unittest.TestCase):
     def setUp(self):
-        self.env = mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x", "STRIPE_CURRENCY": "aud"})
+        self.env = mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x"})
         self.env.start()
-        self.claim = mock.patch.object(payments, "_claim", return_value=True).start()
+        self.claim = mock.patch.object(payments, "_claim", return_value=("processing:1", None)).start()
         self.publish = mock.patch.object(payments, "_publish_job", return_value=True).start()
         self.order = mock.patch.object(payments.job_store, "record_order").start()
 
@@ -58,14 +58,10 @@ class FulfilmentTests(unittest.TestCase):
         self.publish.assert_not_called()
         self.order.assert_not_called()
 
-    def test_premium_requires_exact_price(self):
-        md = {"kind": payments.KIND_PREMIUM, "seeker_id": "3"}
-        with mock.patch("seeker_store.update_seeker") as upd:
-            self.assertFalse(payments.fulfill(_session(metadata=md, amount_total=1))[0])
-            upd.assert_not_called()
-            ok, _ = payments.fulfill(_session(metadata=md, amount_total=payments._minor(payments.premium_price())))
-            self.assertTrue(ok)
-            upd.assert_called_once_with(3, plan="premium")
+    def test_seeker_premium_is_no_longer_sold(self):
+        md = {"kind": "seeker_premium", "seeker_id": "3"}
+        self.assertFalse(payments.fulfill(_session(metadata=md, amount_total=1900))[0])
+        self.claim.assert_not_called()
 
 
 class WebhookTests(unittest.TestCase):

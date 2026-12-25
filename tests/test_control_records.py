@@ -13,7 +13,7 @@ import app as app_module
 GOOD = {"title": "Chef", "company": "Cafe & Co", "location": "Perth", "type": data.JOB_TYPES[0], "mode": data.WORK_MODES[0],
         "experience": data.EXPERIENCE_LEVELS[0], "industry": data.INDUSTRIES[0], "salary_min": "60000",
         "salary_max": "70000", "status": "Approved", "tags": "Cooking, Menus", "responsibilities": "Cook\nClean"}
-PRICE = {"audience": "employer", "name": "Two months", "price": "49.50", "days": "60", "features": "60 days\nFeatured",
+PRICE = {"name": "Two months", "price": "49.50", "days": "60", "features": "60 days\nFeatured",
          "featured": True, "active": True}
 
 
@@ -30,7 +30,7 @@ def public(path):
 PAGES = [("/payments", "payments.view"), ("/plans", "payments.view"), ("/jobs", "jobs.edit"), ("/jobs/new", "jobs.edit"),
          ("/applications", "applications.manage"), ("/prices", "prices.manage"), ("/content", "content.manage"),
          ("/content/home", "content.manage")]
-CALLS = [("/seekers/1/plan", "users.manage", True), ("/jobs", "jobs.edit", False), ("/jobs/1", "jobs.edit", False),
+CALLS = [("/jobs", "jobs.edit", False), ("/jobs/1", "jobs.edit", False),
          ("/applications", "applications.manage", False), ("/applications/1/stage", "applications.manage", False),
          ("/prices", "prices.manage", True), ("/prices/standard", "prices.manage", True),
          ("/prices/standard/active", "prices.manage", True), ("/prices/standard/delete", "prices.manage", True),
@@ -153,7 +153,7 @@ def test_the_last_job_price_cannot_be_switched_off_or_deleted(admin):
 
 @pytest.mark.parametrize("change,field", [({"price": "0"}, "price"), ({"price": "-5"}, "price"), ({"price": "NaN"}, "price"),
                                           ({"price": "1.999"}, "price"), ({"days": ""}, "days"), ({"days": "0"}, "days"),
-                                          ({"name": ""}, "name"), ({"audience": "x"}, "audience")])
+                                          ({"name": ""}, "name"), ({"days": ""}, "days")])
 def test_wrong_price_input_is_refused(admin, change, field):
     assert admin.post("/prices", {**PRICE, **change}, 400)["field"] == field
 

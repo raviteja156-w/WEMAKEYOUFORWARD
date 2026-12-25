@@ -5,10 +5,11 @@ Supabase SQL editor before starting the app (fresh installs: supabase/schema.sql
 """
 import logging
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from flask import g, has_app_context
 
+import au_time
 import auth_common
 import cv_files
 from db import get_db, schema_missing
@@ -16,17 +17,19 @@ import encryption
 
 log = logging.getLogger(__name__)
 
-STAGES = ["New", "Shortlisted", "Interview", "Hired"]
+STAGES = ["New", "Shortlisted", "Interview", "Offer", "Hired", "Rejected"]
 # Employer pipeline stage -> what the job seeker sees in "My Applications"
-STAGE_TO_STATUS = {"New": "Applied", "Shortlisted": "Shortlisted", "Interview": "Interview"}
+STAGE_TO_STATUS = {s: s for s in STAGES} | {"New": "Applied"}
+EXPIRED = "Expired"          # shown instead of "Approved" once the time is over; never written to the database
 DEMO_COMPANY = "Northlane Digital"   # seeded demo jobs from this company belong to the demo employer
 
 JOB_COLUMNS = ("employer_id", "is_demo", "title", "company", "company_initials", "company_color", "location",
                "type", "mode", "experience", "industry", "salary_min", "salary_max", "tags", "closing_date",
                "featured", "urgent", "status", "views", "about_role", "responsibilities", "requirements",
-               "benefits", "about_company", "package", "live_from", "live_until")
-PAID_TIME = ("live_from", "live_until")     # columns added by migration_008; until then ads have no end date
-DEFAULT_DAYS = 30                           # when an admin puts an ad online without a payment
+               "benefits", "about_company", "package", "live_from", "live_until",
+               "published_at")
+PAID_TIME = ("live_from", "live_until")     # columns added by migration_008_admin_control
+DEFAULT_DAYS = 30                           # one job post, unless the price the employer chose says otherwise
 RENEW_WINDOW_DAYS = 7                       # an employer can pay for more time in the last week, or after the end
 
 
@@ -56,21 +59,54 @@ def _as_list(value):
 
 
 # ------------------------------------------------------------------ jobs --
+def went_live_at(job):
+    """When the job was published; its creation time for jobs published before migration_008."""
+    return _parse_ts(job.get("published_at") or job.get("created_at"))
+
+
+def _closing_day(job):
+    """The day applications close, or None. A date from before the current paid time is an old one and does not count."""
+    try:
+        closing = date.fromisoformat(str(job.get("closing_date"))[:10])
+    except ValueError:
+        return None
+    started = au_time.day(job.get("live_from"))
+    return None if started and closing.isoformat() < started else closing
+
+
+def _ends_at(job):
+    """When a published job goes offline: at the end of the paid time, or after the employer's own closing date when
+    that is sooner. Sample jobs stay online (None), and so there is no end for a job that is not published."""
+    if job.get("status") != "Approved" or job.get("is_demo"):
+        return None
+    closing, ends = _closing_day(job), []
+    if job.get("live_until"):
+        ends.append(_parse_ts(job["live_until"]))
+    if closing:
+        ends.append(datetime.combine(closing + timedelta(days=1), time.min, timezone.utc))
+    return min(ends) if ends else went_live_at(job) + timedelta(days=DEFAULT_DAYS)
+
+
 def _shape(row, counts):
     job = dict(row)
     for key in ("tags", "responsibilities", "requirements", "benefits"):
         job[key] = _as_list(job.get(key))
-    job["posted_days_ago"] = max(0, (_now() - _parse_ts(job.get("created_at"))).days)
+    ends = _ends_at(job)
+    job["ends_at"] = ends.isoformat() if ends else None
+    job["days_left"] = _days_left(ends)
+    job["ended"] = job["days_left"] == 0
+    if job["ended"]:
+        job["status"] = EXPIRED
+    job["posted_days_ago"] = max(0, (_now() - went_live_at(job)).days)
     job["applications_count"] = counts.get(job["id"], 0)
     job["views"] = job.get("views") or 0
     job["salary_min"] = int(job.get("salary_min") or 0)
     job["salary_max"] = int(job.get("salary_max") or 0)
+    if job.get("live_until") and not _closing_day(job):
+        job["closing_date"] = au_time.day(job["live_until"])
     job["closing_date"] = str(job.get("closing_date") or "")
     job["featured"] = bool(job.get("featured"))
     job["urgent"] = bool(job.get("urgent"))
-    job["live_until"] = job.get("live_until") or None
-    job["days_left"] = _days_left(job["live_until"])
-    job["ended"] = job["status"] == "Approved" and job["days_left"] == 0
     return job
 
 
@@ -83,16 +119,16 @@ def _days_left(live_until):
 
 
 def is_live(job):
-    """Visible to job seekers: approved, and the paid days are not over."""
-    return bool(job) and job.get("status") == "Approved" and not job.get("ended")
+    """Visible to job seekers: approved, and its time is not over (then the status is EXPIRED)."""
+    return bool(job) and job.get("status") == "Approved"
 
 
 def can_pay(job):
     """An employer can pay for a draft, or for more time on an ad that ended or ends within a week."""
-    if job.get("status") == "Draft":
+    if job.get("status") in ("Draft", EXPIRED):
         return True
     left = job.get("days_left")
-    return job.get("status") == "Approved" and left is not None and left <= RENEW_WINDOW_DAYS
+    return is_live(job) and left is not None and left <= RENEW_WINDOW_DAYS
 
 
 # PostgREST returns at most 1,000 rows per response (Supabase default "Max rows"), silently dropping the rest.
@@ -133,6 +169,7 @@ def _load_jobs():
         rows = _all_rows(lambda: get_db().table("jobs").select("*").order("created_at", desc=True).order("id"))
         if not auth_common.demo_enabled():           # sample jobs are never shown in production
             rows = [r for r in rows if not r.get("is_demo")]
+        rows.sort(key=went_live_at, reverse=True)
         counts = _application_counts()
         return [_shape(r, counts) for r in rows]
     except Exception as exc:
@@ -207,14 +244,19 @@ def jobs_for_employer(employer):
 
 
 def _write_job(values, run):
-    """run(values); once more without the end dates when migration_008 has not been run yet."""
-    try:
-        return run(values)
-    except Exception as exc:
-        if not schema_missing(exc) or not set(PAID_TIME) & set(values):
-            raise
-        log.error("Job end dates not saved - run supabase/migration_008_admin_control.sql")
-        return run({k: v for k, v in values.items() if k not in PAID_TIME})
+    """run(values); again without the newest columns when one of the migration_008 files has not been run yet. A missing
+    column must never stop a paid job."""
+    for left_out in ((), ("published_at",), PAID_TIME, PAID_TIME + ("published_at",)):
+        if left_out and not set(left_out) & set(values):
+            continue
+        try:
+            return run({k: v for k, v in values.items() if k not in left_out})
+        except Exception as exc:
+            if not schema_missing(exc):
+                raise
+            error = exc
+            log.error("A column of the jobs table is missing - run both supabase/migration_008 files")
+    raise error
 
 
 def create_job(fields):
@@ -226,8 +268,8 @@ def create_job(fields):
 
 def paid_until(job, days):
     """(live_from, live_until) after buying `days`: time still left on a live ad is kept and added to."""
-    now = _now()
-    start = _parse_ts(job["live_until"]) if job.get("live_until") else now
+    now, end = _now(), job.get("live_until") or job.get("ends_at")
+    start = _parse_ts(end) if end else now
     return now.isoformat(), (max(now, start) + timedelta(days=days)).isoformat()
 
 
@@ -238,18 +280,26 @@ HELD = ("Pending", "Review", "Rejected", "Suspended")
 def go_live(job, days, **fields):
     """Give the ad `days` of online time and publish it (unless an admin is holding it back)."""
     live_from, live_until = paid_until(job, days)
-    status = job["status"] if job["status"] in HELD else "Approved"
-    update_job(job["id"], status=status, live_from=live_from, live_until=live_until, **fields)
+    status, last_day = job["status"] if job["status"] in HELD else "Approved", au_time.day(live_until)
+    # The employer's own closing date is kept for a new ad when it is sooner. More time moves it to the new end.
+    closing = job.get("closing_date") or ""
+    if job["status"] in (EXPIRED, "Approved") or not _now().date().isoformat() < closing < last_day:
+        closing = last_day
+    if not is_live(job):                      # job alerts look for new ads; more time does not make an ad new
+        fields["published_at"] = live_from
+    update_job(job["id"], status=status, live_from=live_from, live_until=live_until, closing_date=closing, **fields)
     return status == "Approved"
 
 
 def set_status(job, status):
     """Admin decision. An ad that is put online without any time left gets the default number of days."""
-    if status == "Approved" and not job.get("is_demo") and (job.get("days_left") or 0) == 0:
-        live_from, live_until = paid_until({}, DEFAULT_DAYS)
-        update_job(job["id"], status=status, live_from=live_from, live_until=live_until)
-    else:
-        update_job(job["id"], status=status)
+    values = {"status": status}
+    if status == "Approved" and not is_live(job):
+        end = au_time.parse(job.get("live_until"))
+        if not job.get("is_demo") and not (end and end > _now()):
+            values["live_from"], values["live_until"] = paid_until({}, DEFAULT_DAYS)
+        values["published_at"] = job.get("published_at") or _now().isoformat()
+    update_job(job["id"], **values)
 
 
 def update_job(job_id, **fields):
@@ -261,8 +311,8 @@ def update_job(job_id, **fields):
 
 
 def delete_job(job_id, employer=None):
-    """Permanently delete a job and all associated applications and saved jobs. Payment and order records stay
-    (without the job), so the income history is complete. If employer is provided, verifies ownership."""
+    """Permanently delete a job with its applications and saved entries. Its orders and payments stay (without the
+    job): they are the employer's billing history. If employer is provided, verifies ownership."""
     job = get_job(job_id)
     if not job:
         return False, "Job not found."
@@ -279,7 +329,39 @@ def delete_job(job_id, employer=None):
         return False, "Could not delete the job. Please try again."
 
 
-def bulk_create_jobs(employer, company, jobs_list, default_status="Draft"):
+def draft_row(employer, company, job):
+    """Database row of a new unpaid job, from fields already checked by excel_service.normalize_job."""
+    import data
+    return {
+        "employer_id": employer["id"],
+        "is_demo": False,
+        "title": job["title"],
+        "company": company["name"],
+        "company_initials": company.get("initials") or company["name"][:2].upper(),
+        "company_color": company.get("color") or "#5D4FE0",
+        "location": job["location"],
+        "type": job["type"],
+        "mode": job["mode"],
+        "experience": job["experience"],
+        "industry": job["industry"],
+        "salary_min": job["salary_min"],
+        "salary_max": job["salary_max"],
+        "tags": job["skills"] or [job["industry"]],
+        "closing_date": job["closing_date"],
+        "featured": False,
+        "urgent": False,
+        "status": "Draft",
+        "package": data.STANDARD_PACKAGE["id"],
+        "views": 0,
+        "about_role": job["description"],
+        "responsibilities": job["responsibilities"],
+        "requirements": job["requirements"],
+        "benefits": job["benefits"],
+        "about_company": "",
+    }
+
+
+def bulk_create_jobs(employer, company, jobs_list):
     """Insert reviewed bulk-upload jobs for an employer.
 
     Every job is validated again here (the browser copy is never trusted). Jobs are created as Draft and only go
@@ -295,7 +377,7 @@ def bulk_create_jobs(employer, company, jobs_list, default_status="Draft"):
         return {"ok": False, "error": f"Upload at most {data.MAX_BULK_JOBS} jobs at a time.", "created_count": 0}
 
     mine = jobs_for_employer(employer)
-    live_titles = {j["title"].strip().lower() for j in mine if j["status"] != "Draft"}
+    live_titles = {j["title"].strip().lower() for j in mine if j["status"] not in ("Draft", EXPIRED, "Closed")}
     old_drafts = {j["title"].strip().lower(): j["id"] for j in mine
                   if j["status"] == "Draft" and j.get("employer_id") == employer["id"]}
     to_insert, skipped, invalid, seen, replace_ids = [], [], [], set(), []
@@ -316,33 +398,7 @@ def bulk_create_jobs(employer, company, jobs_list, default_status="Draft"):
         seen.add(key)
         if key in old_drafts:
             replace_ids.append(old_drafts[key])
-        to_insert.append({
-            "employer_id": employer["id"],
-            "is_demo": False,
-            "title": title,
-            "company": company["name"],
-            "company_initials": company.get("initials") or company["name"][:2].upper(),
-            "company_color": company.get("color") or "#5D4FE0",
-            "location": job["location"],
-            "type": job["type"],
-            "mode": job["mode"],
-            "experience": job["experience"],
-            "industry": job["industry"],
-            "salary_min": job["salary_min"],
-            "salary_max": job["salary_max"],
-            "tags": job["skills"] or [job["industry"]],
-            "closing_date": job["closing_date"],
-            "featured": False,
-            "urgent": False,
-            "status": default_status,
-            "package": data.STANDARD_PACKAGE["id"],
-            "views": 0,
-            "about_role": job["description"],
-            "responsibilities": job["responsibilities"] or ["Deliver against role objectives", "Work closely with the team"],
-            "requirements": job["requirements"] or [f"Experience level: {job['experience']}"],
-            "benefits": job["benefits"] or ["Flexible working arrangements"],
-            "about_company": f"{company['name']} is hiring through JOBFLEX.",
-        })
+        to_insert.append(draft_row(employer, company, job))
 
     if invalid:
         return {"ok": False, "error": f"{len(invalid)} job(s) still have missing or invalid fields. Fix them and try again.",
@@ -456,6 +512,9 @@ def candidates_for_employer(employer):
                 "applied_date": str(a.get("applied_at") or "")[:10],
                 "stage": a.get("stage") or "New",
                 "cover_note": a.get("cover_note", ""),
+                "interview_at": a.get("interview_at") or "",
+                "interview_details": a.get("interview_details") or "",
+                "feedback": a.get("feedback") or "",
                 "has_cv": a["seeker_id"] in with_cv,
                 "avatar_initials": "".join(p[0] for p in name.split()[:2]).upper() or "?",
             })
@@ -472,14 +531,21 @@ def applicant_for_employer(employer, application_id):
     return rows[0] if job and _owns(employer, job) else None
 
 
-def move_stage(employer, application_id, new_stage):
-    if new_stage not in STAGES or not applicant_for_employer(employer, application_id):
-        return False
-    values = {"stage": new_stage, "updated_at": _now().isoformat()}
-    if new_stage in STAGE_TO_STATUS:
-        values["status"] = STAGE_TO_STATUS[new_stage]
-    get_db().table("applications").update(values).eq("id", application_id).execute()
-    return True
+def move_stage(employer, application_id, new_stage, **details):
+    """Move an applicant. details: interview_at and interview_details, or feedback (columns from migration_008).
+    Returns the application as it was before, or None if it is not this employer's."""
+    before = applicant_for_employer(employer, application_id) if new_stage in STAGES else None
+    if not before:
+        return None
+    values = {"stage": new_stage, "status": STAGE_TO_STATUS[new_stage], "updated_at": _now().isoformat()}
+    query = get_db().table("applications")
+    try:
+        query.update(encryption.encrypt_row("applications", {**values, **details})).eq("id", application_id).execute()
+    except Exception:
+        if any(details.values()) or not details:        # never drop a date or feedback the employer typed
+            raise
+        get_db().table("applications").update(values).eq("id", application_id).execute()
+    return encryption.decrypt_row("applications", before)
 
 
 # --------------------------------------------------------------- orders --
@@ -549,6 +615,21 @@ def reports():
         return data.DEMO_REPORTS
 
 
+def add_report(job, seeker_id, reason):
+    """A job seeker reports a job. Returns False if this person has already reported it."""
+    values = {"type": "Job listing", "reason": reason, "target": f"{job['title']} — {job['company']}"}
+    try:
+        get_db().table("admin_reports").insert({**values, "job_id": job["id"], "reporter_id": seeker_id}).execute()
+    except Exception as exc:
+        code = getattr(exc, "code", None)
+        if code == "23505":
+            return False
+        if code not in ("PGRST204", "42703"):           # those two: columns missing until migration_008
+            raise
+        get_db().table("admin_reports").insert(values).execute()
+    return True
+
+
 def resolve_report(report_id):
     rows = get_db().table("admin_reports").update({"status": "Resolved"}).eq("id", report_id).execute().data
     return bool(rows)
@@ -600,7 +681,7 @@ def delete_application(application_id, employer=None, admin=False):
             if not employer:
                 return False, "Not allowed."
             job = get_job(app_row["job_id"])
-            if not job or job.get("employer_id") != employer["id"]:
+            if not job or not _owns(employer, job):
                 return False, "You do not have permission to delete this application."
         get_db().table("applications").delete().eq("id", application_id).execute()
         log_deletion("application", application_id, "admin" if admin else "employer", None if admin else employer["id"],

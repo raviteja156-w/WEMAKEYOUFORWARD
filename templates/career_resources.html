@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Career Resources — JOBFLEX{% endblock %}
+{% block content %}
+{% set guides = [
+  ('search', 'Find the right job', ['Decide on two or three job titles and search for each of them. The same job can have different names.', 'Read the whole ad. Mark what is required and what would only be nice to have.', 'If you meet most of the requirements, apply. You do not need every point.', 'Apply early. Some employers start reading applications before the closing date.'], 'jobs', 'Search jobs'),
+  ('file-text', 'Write a resume that gets read', ['Keep it to one or two pages, with your newest job first.', 'Start each point with what you did and end with the result, for example "Trained four new staff members in the first month".', 'Use the words from the job ad where they are true for you.', 'Never add skills or jobs you have not had. Employers check.'], 'seeker.resume', 'Open Resume Studio'),
+  ('pen-line', 'Write a short cover note', ['Name the job and say why you want this one.', 'Give one example that shows you can do the most important part of it.', 'Say when you could start.', 'Read it out loud once. You will hear mistakes that you do not see.'], None, None),
+  ('mic', 'Prepare for the interview', ['Look up what the company does and who its customers are.', 'Prepare three real examples: a problem you solved, a time you worked with others, a mistake you learned from.', 'Tell each one in order: the situation, your task, what you did, the result.', 'Prepare two questions for the interviewer, and test your camera or plan your route the day before.'], 'seeker.interview_practice', 'Practise questions'),
+  ('handshake', 'Compare offers', ['Look at more than pay: hours, leave, travel time, training and the people you will work with.', 'Ask for the offer in writing and read it before you say yes.', 'If you would like to negotiate, be polite and give a reason.', 'In Australia, the Fair Work Ombudsman (fairwork.gov.au) explains minimum pay and your rights.'], None, None),
+  ('shield-alert', 'Stay safe from job scams', ['A real employer never asks you to pay for a job, for training or for equipment.', 'Do not send bank details or copies of your ID before you have a real offer from a company you checked.', 'Be careful with very high pay for little work, and with pressure to decide at once.', 'If a job on JOBFLEX looks wrong, open it and choose "Report this job".'], 'contact', 'Contact us')] %}
+<div class="max-w-5xl mx-auto px-5 md:px-8 py-10 md:py-14">
+  <h1 class="font-display text-3xl md:text-4xl font-bold text-cream tracking-tight">Career Resources</h1>
+  <p class="text-cream/60 mt-2 max-w-2xl">Short, practical guides for each step, from your first search to your first day.</p>
+  <nav class="flex flex-wrap gap-2 mt-6" aria-label="Guides">
+    {% for icon, title, points, link, label in guides %}<a class="chip" href="#guide-{{ loop.index }}">{{ title }}</a>{% endfor %}
+  </nav>
+  <div class="grid md:grid-cols-2 gap-5 mt-8">
+    {% for icon, title, points, link, label in guides %}
+    <section id="guide-{{ loop.index }}" class="card p-6 flex flex-col scroll-mt-24">
+      <h2 class="font-display font-semibold text-lg text-navy mb-3 flex items-center gap-2.5"><span class="icon-badge icon-badge-indigo w-8 h-8 shrink-0"><i data-lucide="{{ icon }}" class="w-4 h-4"></i></span>{{ title }}</h2>
+      <ul class="space-y-2 flex-1">
+        {% for p in points %}<li class="flex items-start gap-2.5 text-sm text-ink/70"><i data-lucide="check" class="w-4 h-4 text-mint mt-0.5 shrink-0"></i><span>{{ p }}</span></li>{% endfor %}
+      </ul>
+      {% if link and not (link.startswith('seeker.') and demo_role == 'employer') %}<p class="mt-4"><a href="{{ url_for(link) }}" class="btn btn-outline btn-sm">{{ label }}</a></p>{% endif %}
+    </section>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

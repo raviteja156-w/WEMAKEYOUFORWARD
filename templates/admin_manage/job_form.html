@@ -24,8 +24,8 @@
     {{ ui.input('salary_max', 'salary_max', 'Highest salary', job.salary_max or 0, 'number', 'per year', 'min="0"') }}
   </div>
   <div class="grid sm:grid-cols-3 gap-4">
-    {{ ui.select('status', 'status', 'Status', statuses.items()|list, job.status or 'Approved') }}
-    {{ ui.input('live_until', 'live_until', 'Online until', job.live_until|date_input, 'date', 'empty = ' ~ default_days ~ ' days when live') }}
+    {{ ui.select('status', 'status', 'Status', statuses.items()|list, 'Approved' if job.ended else job.status or 'Approved') }}
+    {{ ui.input('live_until', 'live_until', 'Online until', (job.live_until or job.ends_at)|date_input, 'date', 'empty = ' ~ default_days ~ ' days when live') }}
     {{ ui.input('closing_date', 'closing_date', 'Applications close', (job.closing_date or '')|string|truncate(10, true, ''), 'date', 'can be empty') }}
   </div>
   <div class="flex flex-wrap gap-6">{{ ui.check('featured', 'featured', 'Featured', job.featured) }}{{ ui.check('urgent', 'urgent', 'Urgent', job.urgent) }}</div>

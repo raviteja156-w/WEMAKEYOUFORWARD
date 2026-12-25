@@ -12,7 +12,7 @@
 {% block manage %}
 <div class="grid md:grid-cols-2 gap-4 mb-6">
   <form method="post" action="{{ admin_base }}/find-seeker" class="card p-5 flex flex-wrap items-end gap-3">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="to" value="applications">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="flex-1 min-w-0">{{ ui.input('find', 'email', 'Find a person', '', 'email', 'email address', 'required') }}</div>
     <button class="btn btn-outline" type="submit">Find</button>
   </form>

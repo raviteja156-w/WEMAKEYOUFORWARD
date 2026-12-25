@@ -73,11 +73,6 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Menu entries for pages that aren't built yet
-function comingSoon(label) {
-  toggleUserMenu(false);
-  showToast(`${label} is coming soon.`, { icon: 'clock' });
-}
-
 // ---------------------------------------------------------------- Mobile nav
 function openMobileNav() {
   document.getElementById('mobile-nav-overlay').classList.add('open');
@@ -95,14 +90,15 @@ const UI_ACTIONS = {
   'close-nav': () => closeMobileNav(),
   'user-menu': () => toggleUserMenu(),
   'demo-menu': () => toggleDemoMenu(),
-  'notifications': () => showToast('You\'re all caught up — no new notifications.', { icon: 'bell' }),
   'tour': () => window.startWebsiteTour(),
 };
 document.querySelectorAll('[data-ui-action]').forEach((el) => {
   el.addEventListener('click', () => UI_ACTIONS[el.dataset.uiAction]?.());
 });
-document.querySelectorAll('[data-coming-soon]').forEach((el) => {
-  el.addEventListener('click', (e) => { e.preventDefault(); comingSoon(el.dataset.comingSoon); });
+// Dates are stored in UTC and shown in the visitor's own time zone.
+document.querySelectorAll('time[data-local]').forEach((el) => {
+  const when = new Date(el.dateTime);
+  if (!Number.isNaN(when.getTime())) el.textContent = when.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 });
 document.querySelectorAll('[data-demo-role]').forEach((el) => {
   el.addEventListener('click', () => setDemoRole(el.dataset.demoRole));

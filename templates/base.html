@@ -67,12 +67,18 @@
   </a>
 {% endmacro %}
 
-{% macro side_link(href, icon, label, active=False, coming_soon=None, badge=None) %}
-  <a href="{{ href }}" {% if coming_soon %}data-coming-soon="{{ coming_soon }}"{% endif %}
-     class="nx-side-link{% if active %} is-active{% endif %}"{% if active %} aria-current="page"{% endif %}>
+{% macro side_link(href, icon, label, active=False, badge=None) %}
+  <a href="{{ href }}" class="nx-side-link{% if active %} is-active{% endif %}"{% if active %} aria-current="page"{% endif %}>
     <i data-lucide="{{ icon }}" class="w-[18px] h-[18px] shrink-0"></i>
     <span class="flex-1 truncate">{{ label }}</span>
     {% if badge %}<span class="nx-side-badge">{{ badge }}</span>{% endif %}
+  </a>
+{% endmacro %}
+
+{% macro icon_link(href, icon, label, count) %}
+  <a href="{{ href }}" class="nx-icon-btn inline-flex relative" aria-label="{{ label }}{% if count %}, {{ count }} new{% endif %}">
+    <i data-lucide="{{ icon }}" class="w-[18px] h-[18px]"></i>
+    {% if count %}<span class="jf-count" aria-hidden="true">{{ count if count < 100 else '99+' }}</span>{% endif %}
   </a>
 {% endmacro %}
 
@@ -101,79 +107,16 @@
     {{ side_link(url_for('seeker.profile'), 'user-round', 'Career Profile', ep == 'seeker.profile') }}
     {{ side_link(url_for('seeker.resume'), 'file-text', 'Resume Studio', ep == 'seeker.resume') }}
     {{ side_link(url_for('seeker.interview_practice'), 'mic', 'Interview Practice', ep in ('seeker.interview_practice', 'seeker.interview')) }}
-    {{ side_link(url_for('seeker_dashboard') ~ '#saved', 'bookmark', 'Saved Roles', False, None, saved_count if saved_count else None) }}
+    {{ side_link(url_for('seeker.saved'), 'bookmark', 'Saved Roles', ep == 'seeker.saved', saved_count if saved_count else None) }}
+    {{ side_link(url_for('inbox.messages', role='seeker'), 'message-square-text', 'Messages', ep in ('inbox.messages', 'inbox.conversation'), unread.messages or None) }}
   </nav>
   <div class="nx-side-divider"></div>
   <nav class="space-y-1">
     {{ side_link(url_for('seeker.matches'), 'sparkles', 'Job Matches', ep == 'seeker.matches') }}
     {{ side_link(url_for('seeker.alerts'), 'bell-ring', 'Job Alerts', ep == 'seeker.alerts') }}
     {{ side_link(url_for('companies'), 'building-2', 'Companies', ep in ('companies', 'company_jobs')) }}
-    {{ side_link(url_for('seeker.interview_practice'), 'book-open', 'Career Resources', ep in ('seeker.interview_practice', 'seeker.interview')) }}
+    {{ side_link(url_for('career_resources'), 'book-open', 'Career Resources', ep == 'career_resources') }}
   </nav>
-
-  {% if not (seeker_user and seeker_user.is_premium) %}
-  <a href="{{ url_for('seeker.upgrade') }}" class="nx-premium-card mt-5">
-    <span class="nx-premium-crown"><i data-lucide="crown" class="w-4 h-4"></i></span>
-    <span class="min-w-0 flex-1">
-      <span class="block font-display font-bold text-sm text-white">Go Premium</span>
-      <span class="block text-[11px] text-cream/60 leading-snug">Unlock more opportunities and personalised insights.</span>
-    </span>
-    <i data-lucide="chevron-right" class="w-4 h-4 text-cream/40 shrink-0"></i>
-  </a>
-  {% else %}
-  <div class="nx-premium-card mt-5">
-    <span class="nx-premium-crown"><i data-lucide="crown" class="w-4 h-4"></i></span>
-    <span class="min-w-0 flex-1">
-      <span class="block font-display font-bold text-sm text-white">Premium member</span>
-      <span class="block text-[11px] text-cream/60 leading-snug">All matches and insights unlocked.</span>
-    </span>
-  </div>
-  {% endif %}
-
-  <!-- Choose your plan carousel -->
-  <div class="nx-plan mt-4" id="plan-ad-section" data-plan-carousel>
-    <div class="flex items-center gap-2 relative z-10">
-      <span class="text-base" aria-hidden="true">👑</span>
-      <div>
-        <p class="font-display font-bold text-[13px] text-white leading-tight">Choose Your Plan</p>
-        <p class="text-[10.5px] text-cream/55 leading-tight">Unlock better matches &amp; premium features</p>
-      </div>
-    </div>
-    <div class="relative mt-3">
-      <button type="button" data-plan-prev class="nx-plan-arrow -left-2" aria-label="Previous plan"><i data-lucide="chevron-left" class="w-3.5 h-3.5"></i></button>
-      <button type="button" data-plan-next class="nx-plan-arrow -right-2" aria-label="Next plan"><i data-lucide="chevron-right" class="w-3.5 h-3.5"></i></button>
-      <div class="nx-plan-inner">
-        <div class="nx-plan-slide {{ 'is-active' if not seeker_plans }}" data-plan-slide>
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <span class="nx-plan-tag text-mint bg-mint/15">🌱 Free Plan</span>
-              <p class="font-display font-bold text-sm text-white mt-1.5">Explore Opportunities</p>
-            </div>
-            <span class="nx-plan-art" aria-hidden="true">🧭</span>
-          </div>
-          <ul class="nx-plan-list"><li>Top job recommendations</li><li>Basic resume builder</li><li>Unlimited applications</li></ul>
-        </div>
-        {% for p in seeker_plans %}
-        <div class="nx-plan-slide {{ 'is-active' if loop.first }}" data-plan-slide data-price-plan="{{ p.id }}">
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <span class="nx-plan-tag text-amber bg-amber/15">👑 {{ p.name }}</span>
-              <p class="font-display font-bold text-sm text-white mt-1.5">${{ p.price|money }} {{ currency_label }} · {{ 'one-time' if not p.days else p.days|period }}</p>
-            </div>
-            <span class="nx-plan-art" aria-hidden="true">💎</span>
-          </div>
-          <ul class="nx-plan-list">{% for f in p.features if not (f|split_soon)[1] %}{% if loop.index <= 3 %}<li>{{ f }}</li>{% endif %}{% endfor %}</ul>
-        </div>
-        {% endfor %}
-        <a href="{{ url_for('seeker.upgrade') }}" class="btn btn-sm w-full justify-center mt-3 nx-btn-glow">View Plans <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i></a>
-      </div>
-    </div>
-    <div class="flex items-center justify-center gap-1.5 mt-3" data-plan-dots>
-      <button type="button" class="nx-plan-dot" aria-label="Free plan"></button>
-      {% for p in seeker_plans %}<button type="button" class="nx-plan-dot {{ 'is-active' if loop.first }}" aria-label="{{ p.name }}"></button>
-      {% endfor %}
-    </div>
-  </div>
 
   {% else %}{# ---------------- employer ---------------- #}
   <nav class="space-y-1">
@@ -181,6 +124,7 @@
     {{ side_link(url_for('post_job'), 'square-plus', 'Post a Job', ep in ('post_job', 'checkout')) }}
     {{ side_link(url_for('employer_dashboard') ~ '#my-jobs', 'briefcase', 'My Job Listings') }}
     {{ side_link(url_for('applicants'), 'users-round', 'Applicants', ep == 'applicants') }}
+    {{ side_link(url_for('inbox.messages', role='employer'), 'message-square-text', 'Messages', ep in ('inbox.messages', 'inbox.conversation'), unread.messages or None) }}
     {{ side_link(url_for('employer_candidates'), 'user-search', 'Find Candidates', ep == 'employer_candidates') }}
     {{ side_link(url_for('employer.setup'), 'building', 'Company Profile', ep == 'employer.setup') }}
   </nav>
@@ -189,7 +133,7 @@
     {{ side_link(url_for('jobs'), 'compass', 'Job Market', ep in ('jobs', 'job_details')) }}
     {{ side_link(url_for('companies'), 'building-2', 'Companies', ep in ('companies', 'company_jobs')) }}
     {{ side_link(url_for('pricing'), 'gem', 'Pricing', ep == 'pricing') }}
-    {{ side_link('#', 'receipt', 'Billing', False, 'Billing') }}
+    {{ side_link(url_for('billing.overview'), 'receipt', 'Billing', ep in ('billing.overview', 'billing.invoice')) }}
   </nav>
 
   <a href="{{ url_for('pricing') }}" class="nx-premium-card mt-5">
@@ -205,7 +149,7 @@
       <div>
         <span class="nx-plan-tag text-mint bg-mint/15">⚡ Hiring tip</span>
         <p class="font-display font-bold text-sm text-white mt-1.5">Move fast on great people</p>
-        <p class="text-[11px] text-cream/60 mt-1 leading-snug">Candidates you shortlist within 48 hours are far more likely to accept.</p>
+        <p class="text-[11px] text-cream/60 mt-1 leading-snug">Good candidates often talk to several employers. A quick answer keeps them interested.</p>
       </div>
       <span class="nx-plan-art nx-rocket" aria-hidden="true">🎯</span>
     </div>
@@ -221,7 +165,7 @@
   <button id="mobile-nav-btn" type="button" class="nx-icon-btn inline-flex lg:hidden" aria-label="Open menu">
     <i data-lucide="menu" class="w-5 h-5"></i>
   </button>
-  <div class="lg:hidden">{{ brand('top') }}</div>
+  <div class="nx-topbar-logo lg:hidden">{{ brand('top') }}</div>
 
   <form action="{{ url_for('jobs') }}" method="get" class="nx-top-search hidden md:flex" role="search">
     <i data-lucide="search" class="w-4 h-4 text-cream/40 shrink-0"></i>
@@ -229,19 +173,15 @@
     <kbd class="hidden xl:inline-flex text-[10px] text-cream/40 border border-white/10 rounded-md px-1.5 py-0.5">Enter</kbd>
   </form>
 
-  <div class="flex items-center gap-2 sm:gap-2.5 ml-auto">
-    <button type="button" class="nx-icon-btn inline-flex" data-ui-action="notifications" aria-label="Notifications">
-      <i data-lucide="bell" class="w-[18px] h-[18px]"></i>
-    </button>
-    <button type="button" class="nx-icon-btn hidden sm:inline-flex" data-coming-soon="Messages" aria-label="Messages">
-      <i data-lucide="message-square-text" class="w-[18px] h-[18px]"></i>
-    </button>
+  <div class="flex items-center gap-2 sm:gap-2.5 ml-auto shrink-0">
+    {{ icon_link(url_for('inbox.notifications', role=current_role), 'bell', 'Notifications', unread.bell) }}
+    {{ icon_link(url_for('inbox.messages', role=current_role), 'message-square-text', 'Messages', unread.messages) }}
 
     <div class="relative" id="user-menu">
       {% if current_role == 'seeker' %}
         {% set who_name = seeker_user.full_name if seeker_user else 'Job seeker' %}
         {% set who_initials = seeker_user.initials if seeker_user else 'JS' %}
-        {% set who_role = 'Premium member' if seeker_user and seeker_user.is_premium else 'Job Seeker' %}
+        {% set who_role = 'Job Seeker' %}
         {% set who_email = seeker_user.email if seeker_user else '' %}
       {% else %}
         {% set who_name = employer_company.name if employer_company else (employer_user.email if employer_user else 'Employer') %}
@@ -268,8 +208,8 @@
           <a role="menuitem" href="{{ url_for('seeker.profile') }}"><i data-lucide="user-round" class="w-4 h-4"></i>Career Profile</a>
           <a role="menuitem" href="{{ url_for('seeker.applications') }}"><i data-lucide="file-check-2" class="w-4 h-4"></i>My Applications</a>
           <a role="menuitem" href="{{ url_for('seeker.resume') }}"><i data-lucide="file-text" class="w-4 h-4"></i>Resume Studio</a>
-          <a role="menuitem" href="{{ url_for('seeker_dashboard') }}#saved"><i data-lucide="bookmark" class="w-4 h-4"></i>Saved Roles <span class="ml-auto text-xs text-cream/50" data-saved-count>{{ saved_count }}</span></a>
-          <a role="menuitem" href="{{ url_for('seeker.upgrade') }}"><i data-lucide="crown" class="w-4 h-4"></i>Plans &amp; Upgrade</a>
+          <a role="menuitem" href="{{ url_for('seeker.saved') }}"><i data-lucide="bookmark" class="w-4 h-4"></i>Saved Roles <span class="ml-auto text-xs text-cream/50" data-saved-count>{{ saved_count }}</span></a>
+          <a role="menuitem" href="{{ url_for('account.settings', role='seeker') }}"><i data-lucide="settings" class="w-4 h-4"></i>Account settings</a>
           <form method="post" action="{{ url_for('seeker.logout') }}" class="border-t border-white/10 mt-1 pt-1">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" role="menuitem" class="!text-rose"><i data-lucide="log-out" class="w-4 h-4"></i>Log out</button>
@@ -279,8 +219,8 @@
           <a role="menuitem" href="{{ url_for('employer.setup') }}"><i data-lucide="building" class="w-4 h-4"></i>Company profile</a>
           <a role="menuitem" href="{{ url_for('post_job') }}"><i data-lucide="square-plus" class="w-4 h-4"></i>Post a job</a>
           <a role="menuitem" href="{{ url_for('pricing') }}"><i data-lucide="gem" class="w-4 h-4"></i>Pricing</a>
-          <button type="button" role="menuitem" data-coming-soon="Account settings"><i data-lucide="settings" class="w-4 h-4"></i>Account settings</button>
-          <button type="button" role="menuitem" data-coming-soon="Invoice history"><i data-lucide="receipt" class="w-4 h-4"></i>Invoice history</button>
+          <a role="menuitem" href="{{ url_for('account.settings', role='employer') }}"><i data-lucide="settings" class="w-4 h-4"></i>Account settings</a>
+          <a role="menuitem" href="{{ url_for('billing.overview') }}"><i data-lucide="receipt" class="w-4 h-4"></i>Invoice history</a>
           <a role="menuitem" href="{{ url_for('contact') }}"><i data-lucide="life-buoy" class="w-4 h-4"></i>Contact us</a>
           <form method="post" action="{{ url_for('employer.logout') }}" class="border-t border-white/10 mt-1 pt-1">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -367,6 +307,7 @@
   <span class="flex items-center gap-4">
     <a href="{{ url_for('jobs') }}" class="hover:text-mint">Jobs</a>
     <a href="{{ url_for('companies') }}" class="hover:text-mint">Companies</a>
+    <a href="{{ url_for('contact') }}" class="hover:text-mint">Contact</a>
   </span>
 </footer>
 {% else %}
@@ -376,17 +317,13 @@
       <div class="mb-3">{{ brand('foot') }}</div>
       <p class="text-sm text-cream/70 max-w-xs font-semibold tracking-wide">{{ contact_text.footer_title }}</p>
       <p class="text-sm text-cream/50 max-w-xs mt-1">{{ contact_text.footer_text }}</p>
-      <div class="flex items-center gap-2 mt-4">
-        <span class="icon-badge icon-badge-indigo w-8 h-8" aria-label="LinkedIn"><i data-lucide="linkedin" class="w-4 h-4"></i></span>
-        <span class="icon-badge icon-badge-mint w-8 h-8" aria-label="Instagram"><i data-lucide="instagram" class="w-4 h-4"></i></span>
-        <span class="icon-badge icon-badge-rose w-8 h-8" aria-label="Facebook"><i data-lucide="facebook" class="w-4 h-4"></i></span>
-      </div>
     </div>
     <div>
       <p class="text-xs font-semibold text-cream/35 mb-3 uppercase tracking-wide">Job seekers</p>
       <ul class="space-y-2 text-sm text-cream/60">
         <li><a href="{{ url_for('jobs') }}" class="hover:text-mint transition-colors">Find Jobs</a></li>
         <li><a href="{{ url_for('companies') }}" class="hover:text-mint transition-colors">Browse Companies</a></li>
+        <li><a href="{{ url_for('career_resources') }}" class="hover:text-mint transition-colors">Career Resources</a></li>
         <li><a href="{{ url_for('seeker.register') }}" class="hover:text-mint transition-colors">Create account</a></li>
       </ul>
     </div>
@@ -448,29 +385,6 @@
 {% endif %}
 
 <script nonce="{{ csp_nonce() }}">
-/* Sidebar "Choose your plan" carousel: auto-swipes every 4s, pauses on hover. */
-(function () {
-  document.querySelectorAll('[data-plan-carousel]').forEach(function (root) {
-    var slides = root.querySelectorAll('[data-plan-slide]');
-    var dots = root.querySelectorAll('[data-plan-dots] button');
-    if (!slides.length) return;
-    var idx = 1, timer = null;
-    function show(i) {
-      idx = (i + slides.length) % slides.length;
-      slides.forEach(function (s, n) { s.classList.toggle('is-active', n === idx); });
-      dots.forEach(function (d, n) { d.classList.toggle('is-active', n === idx); });
-    }
-    function stop() { if (timer) { clearInterval(timer); timer = null; } }
-    function start() { stop(); timer = setInterval(function () { show(idx + 1); }, 4000); }
-    root.querySelector('[data-plan-prev]').addEventListener('click', function () { show(idx - 1); start(); });
-    root.querySelector('[data-plan-next]').addEventListener('click', function () { show(idx + 1); start(); });
-    dots.forEach(function (d, n) { d.addEventListener('click', function () { show(n); start(); }); });
-    root.addEventListener('mouseenter', stop);
-    root.addEventListener('mouseleave', start);
-    show(idx); start();
-  });
-})();
-
 /* Reveal-on-scroll for elements marked .nx-reveal */
 (function () {
   var els = document.querySelectorAll('.nx-reveal');

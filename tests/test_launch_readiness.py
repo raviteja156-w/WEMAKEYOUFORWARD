@@ -68,16 +68,6 @@ class ProductionModeTests(unittest.TestCase):
         html = self.client.get("/").get_data(as_text=True)
         self.assertNotIn('id="demo-switcher"', html)
 
-    def test_no_free_premium_switch(self):
-        app.app.config["TESTING"] = False
-        try:
-            with app.app.app_context(), mock.patch.dict(os.environ, {}, clear=False):
-                os.environ.pop("JOBFLEX_DEMO_UPGRADE", None)
-                os.environ.pop("NEXORA_DEMO_UPGRADE", None)
-                self.assertFalse(seeker_portal._demo_upgrades_enabled())
-        finally:
-            app.app.config["TESTING"] = True
-
     def test_database_outage_shows_no_fake_data(self):
         with mock.patch.object(job_store, "get_db", side_effect=RuntimeError("down")):
             self.assertEqual(job_store._load_jobs(), [])

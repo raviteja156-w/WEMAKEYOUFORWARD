@@ -185,9 +185,6 @@ STANDARD_PACKAGE = {
 }       # built-in price; the admin's own prices are in price_plans.py
 
 # --- Database-backed data (thin wrappers around job_store) ---
-STAGES = ["New", "Shortlisted", "Interview", "Hired"]
-
-
 def all_jobs():
     import job_store
     return job_store.all_jobs()

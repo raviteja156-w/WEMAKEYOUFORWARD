@@ -139,7 +139,7 @@
             {% if seekers %}
             <div class="border border-grey-line rounded-xl overflow-x-auto">
               <table class="nx-table w-full text-xs">
-                <thead><tr><th>Name / Email</th><th>Plan</th><th>Registered</th><th class="text-right">Action</th></tr></thead>
+                <thead><tr><th>Name / Email</th><th>Registered</th><th class="text-right">Action</th></tr></thead>
                 <tbody>
                   {% for s in seekers %}
                   <tr data-user-row="seeker-{{ s.id }}">
@@ -147,7 +147,6 @@
                       <p class="font-semibold text-navy">{{ s.full_name or 'Job Seeker' }}</p>
                       <p class="text-ink/50 text-[11px]">{{ s.email }}</p>
                     </td>
-                    <td><span class="chip {{ 'chip-mint' if s.plan == 'premium' else 'chip-grey' }}">{{ s.plan|capitalize }}</span></td>
                     <td class="text-ink/60">{{ s.created_at[:10] if s.created_at else '' }}</td>
                     <td class="text-right">
                       <button type="button" class="btn btn-ghost btn-sm text-amber hover:bg-amber/10 !p-1.5" data-delete-resume="{{ s.id }}" data-email="{{ s.email }}" title="Delete stored resume / uploaded file content">
@@ -270,7 +269,8 @@
               <span class="text-xs font-medium {{ 'text-mint' if r.status=='Resolved' else 'text-rose' }}" data-report-status="{{ r.id }}" {{ ('style="color:#0E7A64"')|safe if r.status=='Resolved' else '' }}>{{ r.status }}</span>
             </div>
             <p class="text-sm text-navy font-medium">{{ r.target }}</p>
-            <p class="text-xs text-ink/50 mt-0.5">{{ r.reason }}</p>
+            <p class="text-xs text-ink/50 mt-0.5 break-words">{{ r.reason }}</p>
+            {% if r.job_id %}<a class="auth-link text-xs" href="{{ url_for('job_details', job_id=r.job_id) }}" target="_blank" rel="noopener">Open the job</a>{% endif %}
             {% if r.status == 'Open' %}
             <button class="btn btn-outline btn-sm !py-1 mt-2" data-resolve-report="{{ r.id }}">Mark resolved</button>
             {% endif %}

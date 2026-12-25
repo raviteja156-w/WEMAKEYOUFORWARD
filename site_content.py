@@ -49,8 +49,8 @@ _CARDS = [
      "into the void."),
     ("shield-check", "icon-badge-amber", "Trusted listings", "Our team can remove any job that breaks our rules, keeping "
      "the marketplace genuine on both sides."),
-    ("brain-circuit", "icon-badge-indigo", "AI-powered matching", "Smart recommendations surface roles that fit your "
-     "skills, experience and goals."),
+    ("brain-circuit", "icon-badge-indigo", "Job matching", "Job matches compare each role with the skills and "
+     "experience in your profile."),
     ("file-text", "icon-badge-mint", "Smart profile builder", "Build a standout profile in minutes and let employers see "
      "what you bring."),
     ("bell-ring", "icon-badge-rose", "Instant job alerts", "Get notified the moment a role matching your preferences goes "
@@ -60,7 +60,7 @@ _CARDS = [
 ]
 _STEPS = [
     ("Create your profile", "Add your skills and experience so employers understand what you bring."),
-    ("Find your match", "Search and filter thousands of roles worldwide, or let recommendations find you."),
+    ("Find your match", "Search and filter the open roles, or see the ones that match your profile."),
     ("Apply and track", "Submit your application and follow its progress through every stage."),
 ]
 

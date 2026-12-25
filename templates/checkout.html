@@ -14,20 +14,23 @@
           {% if stripe_enabled %}
           <p class="text-sm font-semibold text-navy">Secure payment with Stripe</p>
           <p class="text-xs text-ink/55 mt-1 leading-relaxed">You'll be taken to Stripe's secure checkout to pay by card, Apple Pay or Google Pay. Your card details are entered on Stripe only and never reach JOBFLEX. Your job goes live as soon as the payment is confirmed.</p>
+          {% elif demo_enabled %}
+          <p class="text-sm font-semibold text-navy">Test site: no payment is taken</p>
+          <p class="text-xs text-ink/55 mt-1 leading-relaxed">This is a test version of JOBFLEX. Your job is published straight away.</p>
           {% else %}
-          <p class="text-sm font-semibold text-navy">Demo checkout</p>
-          <p class="text-xs text-ink/55 mt-1 leading-relaxed">Online payments are not switched on for this server yet, so no payment is taken - your job is published straight away.</p>
+          <p class="text-sm font-semibold text-navy">Payments are not available right now</p>
+          <p class="text-xs text-ink/55 mt-1 leading-relaxed">Your job is saved as a draft. Please try again later or <a class="auth-link" href="{{ url_for('contact') }}">contact support</a>.</p>
           {% endif %}
         </div>
       </div>
       {% if cancelled %}<p class="text-xs text-rose mt-4">Payment cancelled - you have not been charged.</p>{% endif %}
-      {% if draft %}<p class="text-xs text-ink/50 mt-4">{{ 'More time for' if draft.renew else 'Publishing' }}: <strong class="text-navy">{{ draft.title }}</strong></p>{% endif %}
+      {% if draft %}<p class="text-xs text-ink/50 mt-4">{{ 'Posting again' if draft.ended else 'More time for' if draft.renew else 'Publishing' }}: <strong class="text-navy">{{ draft.title }}</strong></p>{% endif %}
       {% if draft.renew and not draft.ended %}<p class="text-xs text-ink/50 mt-1">Online until {{ draft.live_until|nice_date }}. The new days are added after that.</p>{% endif %}
       {% if job_plans|length > 1 %}
       <p class="text-sm font-medium text-navy mt-6 mb-2">Choose your job post</p>
       <div class="grid sm:grid-cols-2 gap-3">
         {% for p in job_plans %}
-        <a href="{{ url_for('checkout', package=p.id, job_id=draft.job_id) if draft else url_for('checkout', package=p.id) }}" {% if p.id == package.id %}aria-current="true"{% endif %}
+        <a href="{{ url_for('checkout', package=p.id, job=draft.job_id) if draft else url_for('checkout', package=p.id) }}" {% if p.id == package.id %}aria-current="true"{% endif %}
            class="rounded-xl border p-4 {{ 'border-indigo ring-2 ring-indigo' if p.id == package.id else 'border-grey-line hover:border-indigo' }}">
           <span class="block text-sm font-semibold text-navy">{{ p.name }}</span>
           <span class="block text-xs text-ink/55 mt-1">A${{ p.price|money }} · {{ p.days|period }}</span>

@@ -22,7 +22,7 @@
         <td class="text-ink/60">{{ j.id }}</td>
         <td><span class="font-semibold text-navy">{{ j.title }}</span><br><span class="text-xs text-ink/60">{{ j.company }} · {{ j.location }}</span></td>
         <td><span class="chip whitespace-nowrap chip-{{ colour }}">{{ label }}</span></td>
-        <td class="whitespace-nowrap">{{ j.live_until|nice_date or '—' }}</td>
+        <td class="whitespace-nowrap">{{ j.ends_at|nice_date or '—' }}</td>
         <td>{% if can('applications.manage') %}<a class="text-indigo underline" href="{{ admin_base }}/applications?job={{ j.id }}">{{ j.applications_count }}</a>{% else %}{{ j.applications_count }}{% endif %}</td>
         <td><div class="flex justify-end gap-2">{{ actions(j) }}</div></td>
       </tr>{% endfor %}
@@ -31,7 +31,7 @@
   <ul class="nx-table-mobile">{% for j in rows %}{% set label, colour = state(j) %}
     <li class="p-4 border-b border-grey-line space-y-2">
       <div class="flex items-start justify-between gap-3"><span class="font-semibold text-navy break-words">{{ j.title }}</span><span class="chip whitespace-nowrap chip-{{ colour }}">{{ label }}</span></div>
-      <p class="text-xs text-ink/60 break-words">No. {{ j.id }} · {{ j.company }} · {{ j.location }}{% if j.live_until %} · until {{ j.live_until|nice_date }}{% endif %}</p>
+      <p class="text-xs text-ink/60 break-words">No. {{ j.id }} · {{ j.company }} · {{ j.location }}{% if j.ends_at %} · until {{ j.ends_at|nice_date }}{% endif %}</p>
       <div class="flex gap-2">{{ actions(j) }}</div>
     </li>{% endfor %}
   </ul>

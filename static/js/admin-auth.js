@@ -290,7 +290,7 @@
         if (res.ok && res.invite_url) { showInvite(res); return; }
       }
       if (!res.ok) throw new Error(res.error);
-      msg(out, 'Saved.', 'ok');
+      msg(out, res.emailed ? 'Done. The new link was emailed to the administrator.' : 'Saved.', 'ok');
       setTimeout(() => window.location.reload(), 600);
     } catch (e) { msg(out, friendlyError(e)); } finally { busy(el, false); }
   });
