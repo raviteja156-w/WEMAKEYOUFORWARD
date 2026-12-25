@@ -11,6 +11,7 @@ import data
 import db
 import encryption
 import job_store
+import questions
 import seeker_store
 import validators as v
 from db import get_db, schema_missing
@@ -301,6 +302,12 @@ def clean_job(form, current=None):
         "about_company": _block(form, "about_company", "About the company", 2000),
         "status": form.get("status"),
     }
+    try:
+        asked = questions.clean(form.get("questions") or [])
+    except questions.QuestionError as exc:
+        raise FormError(str(exc), "questions") from exc
+    if asked or (current or {}).get("questions"):
+        values["questions"] = asked
     if values["status"] not in JOB_STATUSES:
         raise FormError("Choose the status.", "status")
     if not current or company != current.get("company"):
@@ -377,7 +384,7 @@ def applications_page(stage="", seeker_id=None, job_id=None, page=1):
         out.append({"id": r["id"], "who": person["name"] or person["email"], "email": person["email"],
                     "job_id": r["job_id"], "job": job.get("title") or f"Job {r['job_id']}", "company": job.get("company", ""),
                     "stage": _stage(r), "colour": STAGE_COLOURS.get(_stage(r), "grey"), "applied": r.get("applied_at"),
-                    "cover_note": row.get("cover_note") or ""})
+                    "cover_note": row.get("cover_note") or "", "answers": row.get("answers") or []})
     return out, res.count or 0
 
 

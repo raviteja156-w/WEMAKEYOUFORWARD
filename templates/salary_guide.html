@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Salary Guide — JOBFLEX{% endblock %}
+{% macro dollars(n) %}${{ '{:,.0f}'.format(n) }}{% endmacro %}
+{% block content %}
+{% set field = 'w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo' %}
+<div class="max-w-5xl mx-auto px-5 md:px-8 py-10 md:py-14">
+  <h1 class="font-display text-2xl md:text-3xl font-bold text-cream tracking-tight">Salary guide</h1>
+  <p class="text-sm text-cream/60 mt-1 mb-8">What employers offer in job ads on JOBFLEX in Australia, per year, over the last 12 months.</p>
+
+  <form method="get" class="card p-5 grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+    <div><label for="guide-q" class="text-sm font-medium text-navy block mb-1.5">Job title</label>
+      <input id="guide-q" name="q" type="search" maxlength="60" value="{{ words }}" placeholder="e.g. nurse" class="{{ field }}"></div>
+    {% for key, (label, names) in options.items() %}
+    <div><label for="guide-{{ key }}" class="text-sm font-medium text-navy block mb-1.5">{{ label }}</label>
+      <select id="guide-{{ key }}" name="{{ key }}" class="{{ field }}"><option value="">All</option>
+        {% for name in names %}<option{{ ' selected' if name == chosen[key] }}>{{ name }}</option>{% endfor %}</select></div>
+    {% endfor %}
+    <div class="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-2">
+      <button class="btn btn-primary" type="submit">Show salaries</button>
+      <a class="btn btn-outline" href="{{ url_for('salary_guide_page') }}">Clear</a>
+    </div>
+  </form>
+
+  {% set all = guide['all'] %}
+  <section class="card p-6 md:p-8 mb-6" aria-label="Result">
+    {% if all.enough %}
+    <p class="text-sm text-ink/60">Typical salary</p>
+    <p class="font-display text-3xl font-bold text-navy mt-1">{{ dollars(all.middle) }}</p>
+    <p class="text-sm text-ink/70 mt-2">The usual range is {{ dollars(all.low) }} to {{ dollars(all.high) }}. Based on {{ all.ads }} job ads.</p>
+    {% else %}
+    <p class="font-semibold text-navy">Not enough job ads yet</p>
+    <p class="text-sm text-ink/70 mt-1">We show a salary when at least {{ min_ads }} ads match. Right now it is {{ all.ads }}. Try fewer filters or come back later.</p>
+    {% endif %}
+  </section>
+
+  {% if all.enough %}
+  {% for label, rows in guide.groups.values() if rows %}
+  <section class="card p-6 mb-6">
+    <h2 class="font-display font-semibold text-lg text-navy mb-3">By {{ label|lower }}</h2>
+    <dl class="divide-y divide-grey-line">
+      {% for name, f in rows %}
+      <div class="py-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <dt class="text-sm font-medium text-navy">{{ name }} <span class="text-xs font-normal text-ink/60">{{ f.ads }} ad{{ '' if f.ads == 1 else 's' }}</span></dt>
+        <dd class="text-sm {{ 'font-semibold text-navy' if f.enough else 'text-ink/60' }}">{% if f.enough %}{{ dollars(f.low) }} – {{ dollars(f.high) }}{% else %}Not enough ads yet{% endif %}</dd>
+      </div>
+      {% endfor %}
+    </dl>
+  </section>
+  {% endfor %}
+  {% endif %}
+
+  <p class="text-xs text-cream/60">These numbers come from job ads, not from payslips. Ads without a yearly amount are left out. For legal minimum pay see fairwork.gov.au.</p>
+  <p class="mt-6"><a class="btn btn-outline" href="{{ url_for('jobs') }}">Search jobs</a></p>
+</div>
+{% endblock %}

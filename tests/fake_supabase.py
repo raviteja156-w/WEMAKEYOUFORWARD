@@ -34,14 +34,14 @@ SCHEMA = {
                             visible_to_employers=True),
     "seeker_resumes": dict(seeker_id=None, template="modern", summary="", updated_at=NOW),
     "applications": dict(seeker_id=None, job_id=None, status="Applied", cover_note="", applied_at=NOW,
-                         updated_at=NOW, stage="New", interview_at=None, interview_details=None, feedback=None),
+                         updated_at=NOW, stage="New", interview_at=None, interview_details=None, feedback=None, answers=None),
     "saved_jobs": dict(seeker_id=None, job_id=None, saved_at=NOW),
     "jobs": dict(employer_id=None, is_demo=False, title=None, company=None, company_initials="",
                  company_color="#5D4FE0", location="", type="Full-time", mode="On-site", experience="Entry level",
                  industry="Technology", salary_min=0, salary_max=0, tags=[], closing_date=None, featured=False,
                  urgent=False, status="Draft", views=0, about_role="", responsibilities=[], requirements=[],
                  benefits=[], about_company="", package=None, created_at=NOW, updated_at=NOW,
-                 published_at=None, live_from=None, live_until=None),
+                 published_at=None, live_from=None, live_until=None, questions=[]),
     "job_orders": dict(employer_id=None, job_id=None, package=None, amount=0, created_at=NOW),
     "admin_reports": dict(type=None, reason="", target="", status="Open", created_at=NOW, job_id=None,
                           reporter_id=None),
@@ -64,16 +64,21 @@ SCHEMA = {
     "messages": dict(application_id=None, sender=None, body=None, created_at=NOW),
     "notifications": dict(seeker_id=None, employer_id=None, application_id=None, kind=None, title=None, body="",
                           link="", read_at=None, created_at=NOW),
+    # migration_009
+    "company_reviews": dict(seeker_id=None, company_key=None, company=None, rating=None, title=None, body=None,
+                            status="Waiting", created_at=NOW, updated_at=NOW),
 }
 MIGRATION_008_ADMIN_COLUMNS = {("payments", c) for c in ("payment_intent", "confirmed_by", "description", "quantity",
                                                          "refunded_amount", "updated_at")} | \
     {("jobs", c) for c in ("live_from", "live_until")}
 # CHECK constraints the app has to respect
 ALLOWED = {("payments", "kind"): {"job_package", "job_bulk", "seeker_premium"},
+           ("company_reviews", "status"): {"Waiting", "Published", "Hidden"},
            ("messages", "sender"): {"employer", "seeker"},
            ("saved_searches", "frequency"): {"off", "instant", "daily", "weekly"},
            ("jobs", "status"): {"Draft", "Pending", "Approved", "Rejected", "Review", "Suspended", "Paused", "Closed"},
            ("price_plans", "audience"): {"employer", "seeker"}}
+MIGRATION_009, MIGRATION_009_COLUMNS = {"company_reviews"}, {("jobs", "questions"), ("applications", "answers")}
 MIGRATION_007 = {"seeker_cvs", "login_failures", "seeker_interview_plans"}
 MIGRATION_008 = {"saved_searches", "messages", "notifications"}
 MIGRATION_008_COLUMNS = {("jobs", "published_at"), ("applications", "interview_at"), ("applications", "interview_details"),
@@ -85,11 +90,11 @@ PRIMARY_KEY = {"companies": ("employer_id",), "seeker_profiles": ("seeker_id",),
                "seeker_interview_plans": ("seeker_id",)}
 UNIQUE = {"employers": [("email",), ("google_sub",)], "seekers": [("email",), ("google_sub",)],
           "applications": [("seeker_id", "job_id")], "payments": [("stripe_session_id",)],
-          "admin_reports": [("job_id", "reporter_id")]}
+          "admin_reports": [("job_id", "reporter_id")], "company_reviews": [("seeker_id", "company_key")]}
 # parent table -> [(child table, column)] removed together with the parent row
 CASCADE = {"seekers": [(t, "seeker_id") for t in ("seeker_profiles", "seeker_resumes", "applications", "saved_jobs",
                                                   "seeker_cvs", "seeker_interview_plans", "saved_searches",
-                                                  "notifications")],
+                                                  "notifications", "company_reviews")],
            "employers": [(t, "employer_id") for t in ("companies", "jobs", "job_orders", "notifications")],
            "jobs": [(t, "job_id") for t in ("applications", "saved_jobs")],
            "applications": [(t, "application_id") for t in ("messages", "notifications")]}

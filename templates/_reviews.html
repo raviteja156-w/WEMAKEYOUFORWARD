@@ -1,0 +1,46 @@
+{# Reviews of one company. Expects: reviews, rating, may_review, my_review, ratings, limits, company #}
+{% set field = 'w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo' %}
+<section id="reviews" class="mt-12 scroll-mt-24">
+  <h2 class="font-display text-xl font-bold text-cream mb-1">Reviews</h2>
+  <p class="text-sm text-cream/60 mb-5">{% if rating %}<strong class="text-cream">★ {{ rating.average }} of 5</strong> from {{ rating.count }} review{{ '' if rating.count == 1 else 's' }}. {% endif %}Written by people who applied here through JOBFLEX. We check each review before it is shown.</p>
+
+  <div class="grid md:grid-cols-2 gap-5">
+    {% for r in reviews %}
+    <article class="card p-5 flex flex-col gap-2">
+      <p class="text-sm font-semibold text-navy" aria-label="{{ r.rating }} of 5 stars"><span aria-hidden="true">{{ '★' * r.rating }}{{ '☆' * (5 - r.rating) }}</span> {{ ratings[r.rating] }}</p>
+      <h3 class="font-display font-semibold text-navy break-words">{{ r.title }}</h3>
+      <p class="text-sm text-ink/70 whitespace-pre-line break-words flex-1">{{ r.body }}</p>
+      <div class="flex items-center justify-between gap-3 text-xs text-ink/60">
+        <span>Applied here · {{ r.created_at|nice_date }}</span>
+        {% if demo_role in ('seeker', 'employer') %}<button type="button" class="btn btn-ghost btn-sm" data-review-report="{{ r.id }}"><i data-lucide="flag" class="w-3.5 h-3.5"></i>Report</button>{% endif %}
+      </div>
+    </article>
+    {% else %}
+    <p class="card p-5 text-sm text-ink/60 md:col-span-2">No reviews yet.</p>
+    {% endfor %}
+  </div>
+
+  {% if may_review %}
+  {% set mine = my_review or {} %}
+  <form class="card p-5 md:p-6 mt-5 space-y-4" data-review-form="{{ company.slug }}">
+    <h3 class="font-display font-semibold text-navy">{{ 'Your review' if mine else 'Write a review' }}</h3>
+    {% if mine %}<p class="text-sm text-ink/70">{{ {'Waiting': 'We are checking your review. It is not shown yet.', 'Published': 'Your review is online. If you change it, we check it again.', 'Hidden': 'Your review is not shown. You can change it and send it again.'}[mine.status] }}</p>{% endif %}
+    <div><label for="review-rating" class="text-sm font-medium text-navy block mb-1.5">Rating</label>
+      <select id="review-rating" name="rating" required class="{{ field }}"><option value="">Choose</option>
+        {% for value, word in ratings.items() %}<option value="{{ value }}"{{ ' selected' if value == mine.rating }}>{{ value }} – {{ word }}</option>{% endfor %}</select></div>
+    <div><label for="review-title" class="text-sm font-medium text-navy block mb-1.5">Title</label>
+      <input id="review-title" name="title" required minlength="3" maxlength="{{ limits[0] }}" value="{{ mine.title }}" class="{{ field }}"></div>
+    <div><label for="review-body" class="text-sm font-medium text-navy block mb-1.5">Your experience</label>
+      <textarea id="review-body" name="body" rows="5" required minlength="{{ limits[1] }}" maxlength="{{ limits[2] }}" class="{{ field }}">{{ mine.body }}</textarea>
+      <p class="text-xs text-ink/60 mt-1">Your name is not shown. Write only what you experienced yourself, and do not name people.</p></div>
+    <div class="flex flex-wrap gap-2">
+      <button type="submit" class="btn btn-primary">Send review</button>
+      {% if mine %}<button type="button" class="btn btn-outline" data-review-delete="{{ company.slug }}">Delete my review</button>{% endif %}
+    </div>
+  </form>
+  {% elif seeker_user %}
+  <p class="text-sm text-cream/60 mt-5">You can write a review after you have applied to a job here.</p>
+  {% elif demo_role != 'employer' %}
+  <p class="text-sm text-cream/60 mt-5">Applied here? <a class="nx-link" href="{{ url_for('seeker.login', next=request.path) }}">Log in to write a review</a>.</p>
+  {% endif %}
+</section>

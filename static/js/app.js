@@ -137,6 +137,7 @@ async function seekerPost(url, body) {
   if (res.status === 401) { goToSeekerLogin(); return null; }
   const data = await res.json().catch(() => ({}));
   if (res.status === 403) { showToast(data.error || 'Use a job seeker account for this.', { icon: 'alert-circle' }); return null; }
+  if (!data.ok && data.next) { window.location.href = data.next; return null; }      // this job has questions: they are on its own page
   if (!res.ok) { showToast(data.error || 'Something went wrong. Please try again.', { icon: 'alert-circle' }); return null; }
   return data;
 }

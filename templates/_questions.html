@@ -1,0 +1,29 @@
+{# Questions an employer asks applicants. static/js/questions.js keeps the hidden field (JSON) up to date. #}
+{% set qbox = 'w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo' %}
+{% macro question_row(q) %}
+<li class="rounded-xl border border-grey-line p-4 space-y-3" data-question>
+  <label class="block text-sm font-medium text-navy">Question
+    <input type="text" data-q="text" maxlength="200" value="{{ q.text }}" placeholder="e.g. Do you have a driver licence?" class="{{ qbox }} mt-1.5 font-normal"></label>
+  <div class="grid sm:grid-cols-2 gap-3">
+    <label class="block text-sm font-medium text-navy">Answer type
+      <select data-q="kind" class="{{ qbox }} mt-1.5 font-normal">
+        <option value="yesno">Yes or no</option><option value="text"{{ ' selected' if q.kind == 'text' }}>Short answer</option>
+      </select></label>
+    <label class="block text-sm font-medium text-navy" data-want>Answer you hope for
+      <select data-q="want" class="{{ qbox }} mt-1.5 font-normal">
+        {% for value, shown in [('', 'Any answer'), ('Yes', 'Yes'), ('No', 'No')] %}<option value="{{ value }}"{{ ' selected' if value == q.want }}>{{ shown }}</option>{% endfor %}
+      </select></label>
+  </div>
+  <button type="button" class="btn btn-ghost btn-sm text-rose" data-question-remove><i data-lucide="trash-2" class="w-3.5 h-3.5"></i>Remove</button>
+</li>
+{% endmacro %}
+{% macro editor(questions, maximum) %}
+<div data-questions data-max="{{ maximum }}">
+  <p class="text-sm font-medium text-navy">Questions for applicants <span class="text-ink/50 font-normal">(optional, up to {{ maximum }})</span></p>
+  <p class="text-xs text-ink/60 mt-1 mb-3">Applicants answer these when they apply. Only you see the answer you hope for, and nobody is rejected automatically. Do not ask about age, religion, family plans or health.</p>
+  <ol class="space-y-3" data-question-list>{% for q in questions %}{{ question_row(q) }}{% endfor %}</ol>
+  <template data-question-new>{{ question_row({'text': '', 'kind': 'yesno', 'want': ''}) }}</template>
+  <button type="button" class="btn btn-outline btn-sm mt-3" data-question-add><i data-lucide="plus" class="w-4 h-4"></i>Add a question</button>
+  <input type="hidden" name="questions" value="{{ questions|tojson|forceescape }}">
+</div>
+{% endmacro %}

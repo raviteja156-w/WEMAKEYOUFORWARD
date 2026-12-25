@@ -4,7 +4,8 @@
   <a href="{{ admin_base }}/security" class="btn btn-outline btn-sm"><i data-lucide="fingerprint" class="w-4 h-4"></i> My security</a>
   {% for perm, path, icon, label in [('payments.view', 'payments', 'credit-card', 'Payments'), ('payments.view', 'plans', 'calendar-clock', 'Plans'),
       ('jobs.edit', 'jobs', 'briefcase', 'Jobs'), ('applications.manage', 'applications', 'send', 'Applications'),
-      ('prices.manage', 'prices', 'tag', 'Prices'), ('content.manage', 'content', 'file-pen-line', 'Website texts')] if can(perm) %}
+      ('prices.manage', 'prices', 'tag', 'Prices'), ('content.manage', 'content', 'file-pen-line', 'Website texts'),
+      ('reviews.manage', 'reviews', 'star', 'Reviews')] if can(perm) %}
   <a href="{{ admin_base }}/{{ path }}" class="btn btn-outline btn-sm"{% if request.path.startswith(admin_base ~ '/' ~ path) %} aria-current="page"{% endif %}><i data-lucide="{{ icon }}" class="w-4 h-4"></i> {{ label }}</a>
   {% endfor %}
   {% if can('admins.manage') %}<a href="{{ admin_base }}/admins" class="btn btn-outline btn-sm"><i data-lucide="users-round" class="w-4 h-4"></i> Administrators</a>{% endif %}

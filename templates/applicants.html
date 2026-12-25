@@ -38,6 +38,7 @@
           <p class="text-xs text-ink/70 mb-2">Interview: {% if c.interview_at %}<time class="font-medium text-navy" data-local datetime="{{ c.interview_at }}">{{ c.interview_at[:16]|replace('T', ' ') }} UTC</time>{% else %}<span class="font-medium text-navy">no time set</span>{% endif %}
             <button type="button" class="auth-link" data-move="Interview" data-id="{{ c.id }}">Change</button></p>
           {% endif %}
+          {% if c.wanted %}<p class="mb-2"><span class="chip {{ 'chip-mint' if c.wanted[0] == c.wanted[1] else 'chip-amber' }}">{{ c.wanted[0] }} of {{ c.wanted[1] }} answers as hoped</span></p>{% endif %}
           <p class="text-xs text-ink/40 mb-3">Applied {{ c.applied_date }}</p>
           <div class="flex flex-wrap gap-1.5">
             {% if stage in next_step %}

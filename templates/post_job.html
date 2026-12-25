@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Post a Job — JOBFLEX{% endblock %}
+{% import "_questions.html" as questions_ui %}
 {% block content %}
 
 <div class="max-w-3xl mx-auto px-5 md:px-8 py-8 md:py-10">
@@ -94,6 +95,7 @@
           <textarea id="job-{{ key }}" name="{{ key }}" rows="3" {{ 'required' if needed }} class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo"></textarea>
         </div>
         {% endfor %}
+        <div class="sm:col-span-2">{{ questions_ui.editor([], max_questions) }}</div>
       </div>
     </div>
 
@@ -165,5 +167,6 @@
 
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/questions.js') }}"></script>
 <script src="{{ url_for('static', filename='js/employer.js') }}"></script>
 {% endblock %}

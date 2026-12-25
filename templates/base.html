@@ -115,6 +115,7 @@
     {{ side_link(url_for('seeker.matches'), 'sparkles', 'Job Matches', ep == 'seeker.matches') }}
     {{ side_link(url_for('seeker.alerts'), 'bell-ring', 'Job Alerts', ep == 'seeker.alerts') }}
     {{ side_link(url_for('companies'), 'building-2', 'Companies', ep in ('companies', 'company_jobs')) }}
+    {{ side_link(url_for('salary_guide_page'), 'circle-dollar-sign', 'Salary Guide', ep == 'salary_guide_page') }}
     {{ side_link(url_for('career_resources'), 'book-open', 'Career Resources', ep == 'career_resources') }}
   </nav>
 
@@ -243,6 +244,7 @@
       <nav class="hidden lg:flex items-center gap-1 text-sm font-medium whitespace-nowrap" aria-label="Main navigation">
         <a href="{{ url_for('jobs') }}" class="nx-pub-link {% if ep in ('jobs','job_details') %}is-active{% endif %}">Find Jobs</a>
         <a href="{{ url_for('companies') }}" class="nx-pub-link {% if ep in ('companies','company_jobs') %}is-active{% endif %}">Explore Top Companies</a>
+        <a href="{{ url_for('salary_guide_page') }}" class="nx-pub-link {% if ep == 'salary_guide_page' %}is-active{% endif %}">Salary Guide</a>
         <div class="nx-dd">
           <button type="button" class="nx-pub-link inline-flex items-center gap-1" aria-haspopup="true">For Employers <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i></button>
           <div class="nx-dd-menu">
@@ -276,6 +278,7 @@
     {{ side_link(url_for('index'), 'home', 'Home', ep == 'index') }}
     {{ side_link(url_for('jobs'), 'compass', 'Find Jobs', ep in ('jobs','job_details')) }}
     {{ side_link(url_for('companies'), 'building-2', 'Explore Top Companies', ep in ('companies','company_jobs')) }}
+    {{ side_link(url_for('salary_guide_page'), 'circle-dollar-sign', 'Salary Guide', ep == 'salary_guide_page') }}
     {% if current_role == 'admin' %}{{ side_link(url_for('admin'), 'shield-check', 'Admin', ep == 'admin') }}{% endif %}
     <div class="nx-side-divider"></div>
     <p class="px-3 pt-1 pb-1 text-[11px] uppercase tracking-wider text-cream/35 font-semibold">Job seekers</p>
@@ -323,6 +326,7 @@
       <ul class="space-y-2 text-sm text-cream/60">
         <li><a href="{{ url_for('jobs') }}" class="hover:text-mint transition-colors">Find Jobs</a></li>
         <li><a href="{{ url_for('companies') }}" class="hover:text-mint transition-colors">Browse Companies</a></li>
+        <li><a href="{{ url_for('salary_guide_page') }}" class="hover:text-mint transition-colors">Salary Guide</a></li>
         <li><a href="{{ url_for('career_resources') }}" class="hover:text-mint transition-colors">Career Resources</a></li>
         <li><a href="{{ url_for('seeker.register') }}" class="hover:text-mint transition-colors">Create account</a></li>
       </ul>

@@ -267,13 +267,14 @@ def applied_job_ids(seeker_id):
     return {r["job_id"] for r in rows}
 
 
-def add_application(seeker_id, job_id, cover_note=""):
+def add_application(seeker_id, job_id, cover_note="", answers=()):
     apps = get_db().table("applications")
     if apps.select("id").eq("seeker_id", seeker_id).eq("job_id", job_id).limit(1).execute().data:
         return False
-    get_db().table("applications").insert(enc.encrypt_row("applications", {
-        "seeker_id": seeker_id, "job_id": job_id, "cover_note": cover_note,
-    })).execute()
+    values = {"seeker_id": seeker_id, "job_id": job_id, "cover_note": cover_note}
+    if answers:                                         # the column comes with migration_009, like the questions
+        values["answers"] = list(answers)
+    get_db().table("applications").insert(enc.encrypt_row("applications", values)).execute()
     return True
 
 

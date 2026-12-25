@@ -65,6 +65,8 @@
           <span>{{ c.location }}</span>
         </span>
 
+        {% if ratings.get(c.slug) %}<span>★ {{ ratings[c.slug].average }} ({{ ratings[c.slug].count }} review{{ '' if ratings[c.slug].count == 1 else 's' }})</span>{% endif %}
+
       </div>
 
       <!-- Open Roles and Action -->

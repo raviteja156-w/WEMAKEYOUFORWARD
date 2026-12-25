@@ -22,7 +22,7 @@
               {% if job.urgent %}<span class="chip chip-rose">Urgent hire</span>{% endif %}
             </div>
             <h1 class="font-display text-2xl md:text-3xl font-bold text-navy tracking-tight">{{ job.title }}</h1>
-            <p class="text-ink/60 mt-1">{{ job.company }}</p>
+            <p class="text-ink/60 mt-1">{% if job.status == 'Approved' %}<a class="hover:text-indigo" href="{{ url_for('company_jobs', slug=job.company|company_key) }}">{{ job.company }}</a>{% else %}{{ job.company }}{% endif %}{% if rating %} · <a class="hover:text-indigo whitespace-nowrap" href="{{ url_for('company_jobs', slug=job.company|company_key) }}#reviews">★ {{ rating.average }} ({{ rating.count }} review{{ '' if rating.count == 1 else 's' }})</a>{% endif %}</p>
             <div class="flex flex-wrap gap-x-5 gap-y-2 mt-4 text-sm text-ink/60">
               <span class="flex items-center gap-1.5"><i data-lucide="map-pin" class="w-4 h-4"></i>{{ job.location }}</span>
               <span class="flex items-center gap-1.5"><i data-lucide="clock" class="w-4 h-4"></i>{{ job.type }} · {{ job.mode }}</span>
@@ -45,7 +45,7 @@
             {% elif has_applied %}
             <button class="btn btn-primary" disabled><i data-lucide="check" class="w-4 h-4"></i>Applied</button>
             {% elif seeker_user %}
-            <button class="btn btn-accent" onclick="openModal('apply-modal')"><i data-lucide="send" class="w-4 h-4"></i>Apply Now</button>
+            <button class="btn btn-accent" data-open-apply onclick="openModal('apply-modal')"><i data-lucide="send" class="w-4 h-4"></i>Apply Now</button>
             {% else %}
             <a class="btn btn-accent" href="{{ url_for('seeker.login', next=request.path) }}"><i data-lucide="send" class="w-4 h-4"></i>Log in to apply</a>
             {% endif %}
@@ -162,8 +162,21 @@
           {% endif %}
         </div>
       </div>
+      {% for q in (job.questions or []) if seeker_user %}
+      <fieldset data-answer="{{ q.kind }}">
+        {% if q.kind == 'yesno' %}
+        <legend class="text-sm font-medium text-navy mb-1.5 break-words">{{ q.text }}</legend>
+        <div class="flex gap-5">{% set number = loop.index %}{% for choice in ['Yes', 'No'] %}
+          <label class="flex items-center gap-2 text-sm text-navy cursor-pointer"><input type="radio" name="answer-{{ number }}" value="{{ choice }}" class="w-4 h-4"> {{ choice }}</label>{% endfor %}
+        </div>
+        {% else %}
+        <label for="answer-{{ loop.index }}" class="text-sm font-medium text-navy block mb-1.5 break-words">{{ q.text }}</label>
+        <textarea id="answer-{{ loop.index }}" maxlength="500" rows="2" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo"></textarea>
+        {% endif %}
+      </fieldset>
+      {% endfor %}
       <div>
-        <label class="text-sm font-medium text-navy block mb-1.5">Cover note <span class="text-ink/40 font-normal">(optional)</span></label>
+        <label class="text-sm font-medium text-navy block mb-1.5" for="cover-note">Cover note <span class="text-ink/40 font-normal">(optional)</span></label>
         <textarea id="cover-note" maxlength="1000" rows="4" placeholder="Tell {{ job.company }} why you're a great fit..." class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo"></textarea>
       </div>
     </div>
@@ -211,7 +224,15 @@
 <script>
 async function submitApplication(jobId) {
   const note = document.getElementById('cover-note')?.value || '';
-  const result = await seekerPost(`/api/jobs/${jobId}/apply`, { cover_note: note });
+  const answers = [...document.querySelectorAll('[data-answer]')].map((el) =>
+    (el.querySelector('input:checked') || el.querySelector('textarea') || { value: '' }).value.trim());
+  const missing = answers.findIndex((a) => !a);
+  if (missing >= 0) {
+    showToast(`Please answer question ${missing + 1}.`, { icon: 'alert-circle' });
+    document.querySelectorAll('[data-answer]')[missing].querySelector('input, textarea').focus();
+    return;
+  }
+  const result = await seekerPost(`/api/jobs/${jobId}/apply`, { cover_note: note, answers });
   if (!result) return;
   const meta = JSON.parse(document.getElementById('job-meta')?.textContent || '{}');
   const company = document.createElement('i');      // company names are typed by employers: escape them
@@ -240,6 +261,9 @@ document.getElementById('report-form')?.addEventListener('submit', async (e) => 
   closeModal('report-modal');
   showToast(result.message);
 });
+
+// Opened by a one-click apply from a list: this job has questions to answer.
+if (new URLSearchParams(window.location.search).has('apply') && document.querySelector('[data-open-apply]')) openModal('apply-modal');
 
 document.getElementById('submit-app-btn')?.addEventListener('click', function() {
   submitApplication(this.getAttribute('data-job-id'));

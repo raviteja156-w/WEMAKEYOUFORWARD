@@ -64,6 +64,7 @@
                   <div class="nx-app-menu" data-app-menu>
                     <a href="{{ url_for('inbox.conversation', role='seeker', application_id=a.id) }}">Message the employer</a>
                     <a href="{{ url_for('job_details', job_id=a.job.id) }}">See the job</a>
+                    <a href="{{ url_for('company_jobs', slug=a.job.company|company_key) }}#reviews">Review the company</a>
                     <button type="button" class="nx-app-remove" data-remove="{{ a.id }}"><i data-lucide="trash-2"></i>Withdraw application</button>
                   </div>
                 </div>

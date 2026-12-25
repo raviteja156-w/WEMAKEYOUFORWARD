@@ -29,12 +29,13 @@ def public(path):
 # ------------------------------------------------------------ access --
 PAGES = [("/payments", "payments.view"), ("/plans", "payments.view"), ("/jobs", "jobs.edit"), ("/jobs/new", "jobs.edit"),
          ("/applications", "applications.manage"), ("/prices", "prices.manage"), ("/content", "content.manage"),
-         ("/content/home", "content.manage")]
+         ("/content/home", "content.manage"), ("/reviews", "reviews.manage")]
 CALLS = [("/jobs", "jobs.edit", False), ("/jobs/1", "jobs.edit", False),
          ("/applications", "applications.manage", False), ("/applications/1/stage", "applications.manage", False),
          ("/prices", "prices.manage", True), ("/prices/standard", "prices.manage", True),
          ("/prices/standard/active", "prices.manage", True), ("/prices/standard/delete", "prices.manage", True),
-         ("/content/home", "content.manage", True), ("/content/home/reset", "content.manage", True)]
+         ("/content/home", "content.manage", True), ("/content/home/reset", "content.manage", True),
+         ("/reviews/1/status", "reviews.manage", False), ("/reviews/1/delete", "reviews.manage", True)]
 
 
 def test_every_api_is_in_the_access_test():
