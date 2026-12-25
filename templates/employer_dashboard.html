@@ -8,14 +8,20 @@
   {% elif status == 'Closed' %}<span class="chip chip-grey">Closed</span>
   {% elif status == 'Pending' %}<span class="chip chip-amber">In review</span>
   {% elif status == 'Draft' %}<span class="chip chip-grey">Draft</span>
+  {% elif status == 'Expired' %}<span class="chip chip-grey">Ended</span>
   {% else %}<span class="chip chip-rose">{{ status }}</span>{% endif %}
 {% endmacro %}
 
 {% macro stage_chip(stage) %}
   {% if stage == 'New' %}<span class="chip chip-indigo shrink-0">New</span>
   {% elif stage == 'Interview' %}<span class="chip chip-amber shrink-0">Interview</span>
-  {% elif stage in ('Shortlisted', 'Hired') %}<span class="chip chip-mint shrink-0">{{ stage }}</span>
+  {% elif stage in ('Shortlisted', 'Offer', 'Hired') %}<span class="chip chip-mint shrink-0">{{ stage }}</span>
   {% else %}<span class="chip shrink-0">{{ stage }}</span>{% endif %}
+{% endmacro %}
+
+{# A draft has to be paid for once; a job whose time is over can be paid for again. #}
+{% macro pay_link(job, cls) %}
+  {% if job.status in ('Draft', 'Expired') and job.employer_id %}<a href="{{ url_for('checkout', job=job.id) }}" class="{{ cls }}">{{ 'Publish' if job.status == 'Draft' else 'Post again' }}</a>{% endif %}
 {% endmacro %}
 
 {% macro css_style(val) %}{{ ('style="' ~ val ~ '"')|safe }}{% endmacro %}
@@ -113,9 +119,9 @@
         {% elif new_count %}
           {% set m_icon, m_title, m_text, m_cta, m_href = 'user-check', 'Review ' ~ new_count ~ ' new applicant' ~ ('s' if new_count != 1 else ''), 'Fast replies keep great candidates interested. Shortlist or move them on today.', 'Open pipeline', url_for('applicants') %}
         {% elif active_jobs == 0 %}
-          {% set m_icon, m_title, m_text, m_cta, m_href = 'rocket', 'Get a role live', 'None of your jobs are live right now. Publish or reopen one to start receiving applications.', 'Post a job', url_for('post_job') %}
+          {% set m_icon, m_title, m_text, m_cta, m_href = 'rocket', 'Get a role live', 'None of your jobs are live right now. Publish a draft or post an ended job again to start receiving applications.', 'Post a job', url_for('post_job') %}
         {% else %}
-          {% set m_icon, m_title, m_text, m_cta, m_href = 'trending-up', 'Post more roles', 'Each job post is A$29 AUD. Use Bulk Upload to post many at once.', 'View pricing', url_for('pricing') %}
+          {% set m_icon, m_title, m_text, m_cta, m_href = 'trending-up', 'Post more roles', 'Each job post is A$' ~ job_price ~ ' AUD. Use Bulk Upload to post many at once.', 'View pricing', url_for('pricing') %}
         {% endif %}
         <div class="flex items-start gap-3">
           <span class="w-9 h-9 rounded-xl bg-mint/15 text-mint inline-flex items-center justify-center shrink-0"><i data-lucide="{{ m_icon }}" class="w-4 h-4"></i></span>
@@ -153,9 +159,9 @@
         </a>
         {% endfor %}
       </div>
-      <a href="{{ url_for('pricing') }}" class="mt-4 flex items-center gap-3 p-3 rounded-xl border border-amber/25 bg-amber/[0.06] hover:bg-amber/10">
-        <span class="w-9 h-9 rounded-xl inline-flex items-center justify-center bg-amber/15 text-amber shrink-0"><i data-lucide="sparkles" class="w-4 h-4"></i></span>
-        <span class="text-xs text-cream/75 flex-1"><b class="text-white">Featured listings</b> get seen first by matching candidates.</span>
+      <a href="{{ url_for('billing.overview') }}" class="mt-4 flex items-center gap-3 p-3 rounded-xl border border-amber/25 bg-amber/[0.06] hover:bg-amber/10">
+        <span class="w-9 h-9 rounded-xl inline-flex items-center justify-center bg-amber/15 text-amber shrink-0"><i data-lucide="receipt" class="w-4 h-4"></i></span>
+        <span class="text-xs text-cream/75 flex-1"><b class="text-white">Billing</b>: your orders and invoices.</span>
         <i data-lucide="chevron-right" class="w-4 h-4 text-amber"></i>
       </a>
     </section>
@@ -196,8 +202,9 @@
                 <div class="nx-bar w-20"><span {{ css_style('width:' ~ [(((job.applications_count or 0) / job.views * 400) if (job.views and job.applications_count) else 0)|round|int, 100]|min ~ '%;background:linear-gradient(90deg,#2BE0BE,#5B8CFF)') }}></span></div></div>
             </td>
             <td class="whitespace-nowrap">{{ job.posted_days_ago|posted_label }}</td>
-            <td class="text-right">
-              <button type="button" class="btn btn-ghost btn-sm text-rose/70 hover:text-rose hover:bg-rose/10 !p-1.5 rounded-lg transition-colors" title="Delete job posting" onclick="confirmDeleteJob({{ job.id }}, '{{ job.title|replace('\'', '\\\'') }}')">
+            <td class="text-right whitespace-nowrap">
+              {{ pay_link(job, 'btn btn-outline btn-sm !py-1 text-xs mr-1') }}
+              <button type="button" class="btn btn-ghost btn-sm text-rose/70 hover:text-rose hover:bg-rose/10 !p-1.5 rounded-lg transition-colors" title="Delete job posting" data-title="{{ job.title }}" onclick="confirmDeleteJob({{ job.id }}, this.dataset.title)">
                 <i data-lucide="trash-2" class="w-4 h-4"></i>
               </button>
             </td>
@@ -213,8 +220,8 @@
             {{ status_chip(job.status) }}
           </div>
           <div class="flex items-center justify-between gap-3 text-xs text-cream/55 pt-2 border-t border-white/5">
-            <div class="flex gap-3"><span>{{ job.views or 0 }} views</span><span>{{ job.applications_count or 0 }} apps</span></div>
-            <button type="button" class="text-rose/80 hover:text-rose flex items-center gap-1 text-xs" onclick="confirmDeleteJob({{ job.id }}, '{{ job.title|replace('\'', '\\\'') }}')"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete</button>
+            <div class="flex gap-3 items-center"><span>{{ job.views or 0 }} views</span><span>{{ job.applications_count or 0 }} apps</span>{{ pay_link(job, 'nx-link') }}</div>
+            <button type="button" class="text-rose/80 hover:text-rose flex items-center gap-1 text-xs" data-title="{{ job.title }}" onclick="confirmDeleteJob({{ job.id }}, this.dataset.title)"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete</button>
           </div>
         </div>
         {% endfor %}
@@ -669,10 +676,10 @@
           if (card) card.remove();
           closeDeleteJobModal();
         } else {
-          alert(res.error || 'Failed to delete job.');
+          showToast(res.error || 'The job could not be deleted. Please try again.', { icon: 'alert-circle' });
         }
       } catch (err) {
-        alert('Network error while deleting job.');
+        showToast('No connection. Please try again.', { icon: 'alert-circle' });
       } finally {
         confirmDeleteBtn.disabled = false;
         confirmDeleteBtn.textContent = 'Delete Job';

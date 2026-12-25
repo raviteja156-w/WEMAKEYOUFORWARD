@@ -9,13 +9,12 @@ from db import get_db
 
 log = logging.getLogger(__name__)
 
-APPLICATION_STATUSES = ["Applied", "Shortlisted", "Interview", "Rejected"]
+APPLICATION_STATUSES = ["Applied", "Shortlisted", "Interview", "Offer", "Hired", "Rejected"]
 RESUME_TEMPLATES = [
     {"id": "modern", "name": "Modern", "blurb": "Bold header with an indigo accent."},
     {"id": "classic", "name": "Classic", "blurb": "Traditional serif layout."},
     {"id": "minimal", "name": "Minimal", "blurb": "Clean, spacious and simple."},
 ]
-PLANS = ("free", "premium")
 PROFILE_SECTIONS = [
     {"key": "basic", "label": "Basic Information", "weight": 25, "icon": "user-round"},
     {"key": "education", "label": "Education Details", "weight": 20, "icon": "graduation-cap"},
@@ -28,7 +27,7 @@ _EMPTY_PROFILE = {
     "headline": "", "phone": "", "location": "", "education": [], "experience": [], "skills": [],
     "interests": [], "work_rights": "", "pref_job_type": "", "pref_work_mode": "", "pref_location": "",
 }
-_SEEKER_FIELDS = {"password_hash", "google_sub", "full_name", "plan"}
+_SEEKER_FIELDS = {"password_hash", "google_sub", "full_name"}
 _PROFILE_FIELDS = {
     "headline", "phone", "location", "education", "experience", "no_experience", "skills", "interests",
     "pref_job_type", "pref_work_mode", "pref_location", "work_rights", "linkedin", "portfolio",
@@ -110,7 +109,6 @@ def seeker_display(row):
     return {
         "id": row["id"], "email": row["email"], "full_name": name,
         "first_name": parts[0] if parts else name, "initials": _initials(parts, name[:1]),
-        "plan": row["plan"], "is_premium": row["plan"] == "premium",
     }
 
 
@@ -139,8 +137,14 @@ def get_profile(seeker_id):
         row = None
     profile = _decode_json_cols(dict(row or {"seeker_id": seeker_id, **_EMPTY_PROFILE}))
     profile["no_experience"] = bool(profile.get("no_experience"))
-    profile["visible_to_employers"] = profile.get("visible_to_employers", True) is not False
+    profile["visible_to_employers"] = is_visible(profile)
     return profile
+
+
+def is_visible(profile):
+    """Employers can find only people who saved this choice themselves. The database column starts as "true" for
+    everyone, so it counts only once the preferences form it belongs to has been saved (work rights are required)."""
+    return profile.get("visible_to_employers") is True and bool(profile.get("work_rights"))
 
 
 def save_profile_fields(seeker_id, **fields):
@@ -277,14 +281,6 @@ def get_application(seeker_id, application_id):
     return _one("applications", id=application_id, seeker_id=seeker_id)
 
 
-def set_application_status(seeker_id, application_id, status):
-    if not get_application(seeker_id, application_id):
-        return False
-    get_db().table("applications").update({"status": status, "updated_at": _now()}) \
-        .eq("id", application_id).eq("seeker_id", seeker_id).execute()
-    return True
-
-
 def remove_application(seeker_id, application_id):
     if not get_application(seeker_id, application_id):
         return False
@@ -321,11 +317,8 @@ def search_candidates(keyword="", location="", limit=12, offset=0):
     are returned and no contact details are exposed (email / phone stay private)."""
     import geo
     try:
-        q = get_db().table("seeker_profiles").select("*").order("updated_at", desc=True).limit(1500)
-        try:
-            rows = q.eq("visible_to_employers", True).execute().data or []
-        except Exception:  # migration_004 not applied yet: everyone is treated as visible
-            rows = q.execute().data or []
+        rows = get_db().table("seeker_profiles").select("*").eq("visible_to_employers", True) \
+            .order("updated_at", desc=True).limit(1000).execute().data or []
     except Exception as exc:
         log.warning("candidate search failed: %s", exc)
         return [], 0
@@ -333,7 +326,7 @@ def search_candidates(keyword="", location="", limit=12, offset=0):
     words = [w for w in (keyword or "").lower().replace(",", " ").split() if w]
     hits = []
     for r in rows:
-        if r.get("visible_to_employers") is False:
+        if not is_visible(r):
             continue
         p = _decode_json_cols(enc.decrypt_row("seeker_profiles", r))
         if not (p.get("headline") or p["skills"]):

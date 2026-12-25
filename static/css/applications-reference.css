@@ -318,8 +318,8 @@
 .nx-app-menu { position: absolute; z-index: 20; top: 36px; right: 0; width: 190px; padding: 8px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; background: #141B3F; box-shadow: 0 16px 35px rgba(0, 0, 0, 0.4); display: none; }
 .nx-app-menu.is-open { display: block; }
 .nx-app-menu strong { display: block; padding: 4px 8px 6px; color: var(--nxapp-muted); text-transform: uppercase; letter-spacing: .08em; font-size: 9.5px; }
-.nx-app-menu button { display: block; width: 100%; padding: 8px 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: #F8F6F1; font-size: 11.5px; cursor: pointer; transition: background .15s; }
-.nx-app-menu button:hover { background: rgba(255, 255, 255, 0.08); color: #2BE0BE; }
+.nx-app-menu a, .nx-app-menu button { display: block; width: 100%; padding: 8px 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: #F8F6F1; font-size: 11.5px; cursor: pointer; transition: background .15s; }
+.nx-app-menu a:hover, .nx-app-menu button:hover { background: rgba(255, 255, 255, 0.08); color: #2BE0BE; }
 .nx-app-menu .nx-app-remove { margin-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.08); border-radius: 0; padding-top: 8px; color: #FF6B87; }
 .nx-app-menu .nx-app-remove:hover { color: #FF6B87; background: rgba(255, 107, 135, 0.1); }
 .nx-app-menu .nx-app-remove svg { display: inline-block; vertical-align: middle; width: 14px; height: 14px; margin-right: 5px; }
@@ -444,3 +444,7 @@
 @media (prefers-reduced-motion: reduce) {
   .nx-apps-tab, .nx-app-row, .nx-apps-stat-card { transition: none; }
 }
+.nx-app-note { grid-column: 1 / -1; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.05); font-size: 12px; }
+.nx-app-note strong { color: #F8F6F1; }
+.nx-app-note p { margin-top: 3px; color: rgba(248, 246, 241, 0.75); white-space: pre-line; overflow-wrap: anywhere; }
+.nx-app-row:target { outline: 2px solid #2BE0BE; }

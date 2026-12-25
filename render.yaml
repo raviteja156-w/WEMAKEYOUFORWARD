@@ -22,8 +22,6 @@ services:
       # --- Stripe (add the secret values in the Render dashboard, never in this file) ---
       # STRIPE_SECRET_KEY        sk_live_... / sk_test_...
       # STRIPE_WEBHOOK_SECRET    whsec_...   (Stripe Dashboard -> Developers -> Webhooks -> endpoint https://<your-domain>/stripe/webhook)
-      # STRIPE_CURRENCY          aud (default) / usd / inr ...
-      # SEEKER_PREMIUM_PRICE     19 (default)
       # PUBLIC_BASE_URL          https://<your-domain>   (used for Stripe success/cancel links)
       # --- Admin (secret URL + passkey + mandatory TOTP). See docs/ADMIN_AUTH.md ---
       # ADMIN_URL_PATH, ADMIN_SETUP_TOKEN, ADMIN_WEBAUTHN_RP_ID, ADMIN_WEBAUTHN_ORIGINS,
@@ -33,6 +31,5 @@ services:
       # Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your hosting provider dashboard.
       # SUPABASE_ANON_KEY is optional for this server-side data layer.
       # GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET   enable "Continue with Google" (employer + seeker callbacks)
-      # NEXORA_DEMO_UPGRADE=0   turn off the demo Premium upgrade button
       # SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, MAIL_FROM   send password-reset emails
       # NEXORA_SEED_DEMO=1 + DEMO_EMPLOYER_PASSWORD   auto-create the Northlane demo employer

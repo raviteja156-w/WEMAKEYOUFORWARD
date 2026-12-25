@@ -1,157 +1,80 @@
-"""Automated Test Suite for Task 11: Groq AI Integration, Resume Studio, Interview Engine & Alerts."""
-import os
+"""Resume Studio and Interview Practice, without an AI key: honest answers, nothing invented."""
 import unittest
-from dotenv import load_dotenv
-
-load_dotenv()
+from unittest import mock
 
 import app
 import groq_service
-import seeker_portal
 import seeker_store as store
-import data
+
+RESUME = "Backend developer with experience in Python, FastAPI, Docker, and PostgreSQL databases. Built REST APIs."
 
 
-class Task11IntegrationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        app.app.config["TESTING"] = True
-
+class ResumeAndInterviewTests(unittest.TestCase):
     def setUp(self):
+        app.app.config["TESTING"] = True
         self.client = app.app.test_client()
         with self.client.session_transaction() as sess:
             sess["seeker_id"] = 1
 
-    # ----------------- 1. GROQ SERVICE TESTS -----------------
-    def test_groq_resume_analysis(self):
-        sample_resume = "Experienced Full-Stack Developer with 4 years in Python, React, Flask, and PostgreSQL. Built scalable REST APIs."
-        result = groq_service.analyze_resume_ats(sample_resume, "Full-Stack Engineer")
-        self.assertIsInstance(result, dict)
-        self.assertIn("ats_score", result)
-        self.assertIn("points_to_increase_weightage", result)
-        self.assertIn("missing_keywords", result)
-        self.assertTrue(len(result["points_to_increase_weightage"]) > 0)
-
-    def test_groq_92_ats_resume_generation(self):
-        sample_resume = "Software engineer building web apps with Python and JavaScript. Handled database migrations."
-        result = groq_service.generate_92_ats_resume(sample_resume, "Senior Software Engineer")
-        self.assertIsInstance(result, dict)
-        self.assertGreaterEqual(result.get("ats_score", 0), 92, "ATS score must be at least 92%")
-        self.assertIn("professional_summary", result)
-        self.assertIn("full_markdown_text", result)
-
-    def test_groq_interview_roadmap_generation(self):
-        roadmap = groq_service.generate_interview_roadmap(
-            job_role="Senior Cloud Engineer",
-            job_description="Architecting Kubernetes clusters on AWS",
-            company_requirements="5+ years in DevOps and container orchestration",
-            target_days=5
-        )
-        self.assertIsInstance(roadmap, dict)
-        self.assertEqual(len(roadmap.get("days", [])), 5, "Must generate exactly 5 days for 5 target days")
-        day_1 = roadmap["days"][0]
-        self.assertIn("handwritten_note", day_1)
-        self.assertIn("diagnostic_quiz", day_1)
-
-    def test_groq_interview_qna(self):
-        answer = groq_service.ask_interview_ai("System Architecture", "What is database sharding?")
-        self.assertIsInstance(answer, str)
-        self.assertTrue(len(answer) > 20)
-
-    # ----------------- 2. RESUME STUDIO API TESTS -----------------
-    def test_api_resume_analyze_endpoint(self):
-        res = self.client.post("/api/seeker/resume/analyze", data={
-            "target_role": "Backend Engineer",
-            "resume_text": "Backend developer with experience in Python, FastAPI, Docker, and PostgreSQL databases."
-        })
+    # ------------------------------------------------------------ resume --
+    def test_resume_check_says_where_the_score_comes_from(self):
+        res = self.client.post("/api/seeker/resume/analyze", data={"target_role": "Backend Engineer", "resume_text": RESUME})
         self.assertEqual(res.status_code, 200)
-        json_data = res.get_json()
-        self.assertTrue(json_data.get("ok"))
-        self.assertIn("report", json_data)
-        self.assertIn("ats_score", json_data["report"])
+        report = res.get_json()["report"]
+        self.assertEqual(report["source"], "basic")
+        self.assertTrue(0 <= report["ats_score"] <= 100)
+        self.assertTrue(report["points_to_increase_weightage"])
 
-    def test_api_resume_optimize_endpoint(self):
-        res = self.client.post("/api/seeker/resume/optimize-ats", json={
-            "target_role": "Lead Full-Stack Engineer",
-            "resume_text": "Lead developer managing microservices with React and Python."
-        })
+    # --------------------------------------------------------- interview --
+    def make_plan(self, days=5):
+        res = self.client.post("/api/seeker/interview/generate", json={"job_role": "Nurse", "target_days": days})
         self.assertEqual(res.status_code, 200)
-        json_data = res.get_json()
-        self.assertTrue(json_data.get("ok"))
-        self.assertGreaterEqual(json_data["optimized"]["ats_score"], 92)
+        return res.get_json()["plan"]
 
-    def test_api_resume_apply_to_profile(self):
-        res = self.client.post("/api/seeker/resume/apply-to-profile", json={
-            "headline": "Staff AI Engineer",
-            "summary": "Proven track record architecting enterprise AI and agentic systems with 99.9% uptime.",
-            "skills": ["Python", "PyTorch", "Kubernetes", "PostgreSQL", "FastAPI"]
-        })
-        self.assertEqual(res.status_code, 200)
-        self.assertTrue(res.get_json().get("ok"))
+    def test_empty_page_and_plan_page(self):
+        page = self.client.get("/seeker/interview-practice", follow_redirects=True).get_data(as_text=True)
+        self.assertIn("Target Interview Setup", page)
+        self.assertNotIn("Lesson of the day", page)
+        self.make_plan()
+        page = self.client.get("/seeker/interview-practice", follow_redirects=True).get_data(as_text=True)
+        self.assertIn("Lesson of the day", page)
+        self.assertIn("general interview lessons", page)            # built-in lessons are not passed off as AI
 
-        # Verify profile updated
-        profile = store.get_profile(1)
-        self.assertEqual(profile.get("headline"), "Staff AI Engineer")
-        self.assertIn("Python", profile.get("skills", []))
+    def test_plan_has_the_asked_days_and_leaves_the_profile_alone(self):
+        before = store.get_profile(1).get("headline")
+        plan = self.make_plan(6)
+        self.assertEqual([d["day"] for d in plan["days"]], [1, 2, 3, 4, 5, 6])
+        for day in plan["days"]:
+            self.assertTrue(day["handwritten_note"] and day["mock_questions"] and day["diagnostic_quiz"])
+        self.assertEqual(store.get_profile(1).get("headline"), before)
 
-    # ----------------- 3. INTERVIEW PRACTICE API & VIEWS -----------------
-    def test_interview_practice_page_renders_200(self):
-        res = self.client.get("/seeker/interview-practice")
-        self.assertEqual(res.status_code, 200)
-        html = res.get_data(as_text=True)
-        self.assertIn("Handwritten Study Sheet", html)
-        self.assertIn("Target Interview Setup", html)
-        self.assertIn("Ask AI About This Topic", html)
+    def test_answers_are_saved_and_retrain_puts_weak_topics_first(self):
+        plan = self.make_plan()
+        self.assertFalse(self.client.post("/api/seeker/interview/retrain", json={}).get_json()["ok"])
+        quiz = plan["days"][2]["diagnostic_quiz"][0]
+        wrong = next(i for i in range(len(quiz["options"])) if i != quiz["correct_index"])
+        r = self.client.post("/api/seeker/interview/answer", json={"day": 3, "question": 0, "choice": wrong}).get_json()
+        self.assertEqual((r["ok"], r["correct"]), (True, False))
+        self.assertIn('"answers"', self.client.get("/seeker/interview-practice", follow_redirects=True).get_data(as_text=True))
+        again = self.client.post("/api/seeker/interview/retrain", json={}).get_json()["plan"]
+        self.assertEqual(again["days"][0]["title"], plan["days"][2]["title"])
+        self.assertEqual(again["days"][0]["answers"], {})
 
-    def test_api_interview_generate_and_auto_sync(self):
-        res = self.client.post("/api/seeker/interview/generate", json={
-            "job_role": "Principal Systems Architect",
-            "job_description": "Designing high-scale distributed systems and event streams.",
-            "company_requirements": "Go, Python, Kafka, Kubernetes, AWS",
-            "target_days": 6
-        })
-        self.assertEqual(res.status_code, 200)
-        json_data = res.get_json()
-        self.assertTrue(json_data.get("ok"))
-        self.assertEqual(len(json_data["plan"]["days"]), 6)
+    def test_bad_answers_are_refused(self):
+        self.make_plan()
+        for bad in ({}, {"day": 99, "question": 0, "choice": 0}, {"day": 1, "question": 0, "choice": 77},
+                    {"day": "x", "question": None, "choice": []}):
+            self.assertGreaterEqual(self.client.post("/api/seeker/interview/answer", json=bad).status_code, 400, bad)
 
-        # Verify auto-sync to profile headline
-        profile = store.get_profile(1)
-        self.assertEqual(profile.get("headline"), "Principal Systems Architect")
+    def test_ask_never_invents_an_answer(self):
+        body = {"topic": "Teamwork", "question": "How do I talk about a conflict?"}
+        self.assertEqual(self.client.post("/api/seeker/interview/ask", json=body).status_code, 503)
+        with mock.patch.object(groq_service, "call_groq", return_value=("Tell a short story.", None)):
+            self.assertEqual(self.client.post("/api/seeker/interview/ask", json=body).get_json()["answer"], "Tell a short story.")
 
-    def test_api_interview_ask_endpoint(self):
-        res = self.client.post("/api/seeker/interview/ask", json={
-            "topic": "Distributed Transactions",
-            "question": "How does the Saga pattern work compared to Two-Phase Commit?"
-        })
-        self.assertEqual(res.status_code, 200)
-        json_data = res.get_json()
-        self.assertTrue(json_data.get("ok"))
-        self.assertIn("answer", json_data)
-
-    # ----------------- 4. JOB ALERTS & DASHBOARD -----------------
-    def test_api_alerts_save_and_dashboard_banner(self):
-        res_save = self.client.post("/api/seeker/alerts/save", json={
-            "keywords": "Software Engineer",
-            "location": "Sydney, NSW",
-            "frequency": "daily"
-        })
-        self.assertEqual(res_save.status_code, 200)
-        self.assertTrue(res_save.get_json().get("ok"))
-
-        # Check Seeker Dashboard reflects alert banner
-        res_dash = self.client.get("/dashboard/seeker")
-        self.assertEqual(res_dash.status_code, 200)
-        html = res_dash.get_data(as_text=True)
-        self.assertIn("Job Alert:", html)
-
-    def test_job_matches_page_ranks_roles(self):
-        res = self.client.get("/seeker/matches")
-        self.assertEqual(res.status_code, 200)
-        html = res.get_data(as_text=True)
-        self.assertIn("Your job matches", html)
+    def test_job_matches_page(self):
+        self.assertIn("Your job matches", self.client.get("/seeker/matches").get_data(as_text=True))
 
 
 if __name__ == "__main__":
     unittest.main()
-

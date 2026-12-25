@@ -22,7 +22,9 @@
           </div>
           <p class="text-xs text-ink/50 mt-2">{{ j.location }} · {{ j.mode }} · {{ salary_label(j) }}</p>
           <div class="flex gap-2 mt-4">
-            <a href="{{ url_for('job_details', job_id=j.id) }}" class="btn btn-primary btn-sm">View & Apply</a>
+            {% if j.status == 'Expired' %}<span class="chip">Closed</span>
+            {% elif j.id in applied_ids %}<span class="chip chip-mint">Applied</span>
+            {% else %}<a href="{{ url_for('job_details', job_id=j.id) }}" class="btn btn-primary btn-sm">View & Apply</a>{% endif %}
             <button type="button" class="btn btn-outline btn-sm text-rose" data-remove-saved="{{ j.id }}">Remove</button>
           </div>
         </div>

@@ -4,122 +4,102 @@
 
 {% block content %}
 <div class="max-w-4xl mx-auto px-4 md:px-8 py-8 md:py-10">
-  {{ page_head('bell-ring', 'Job Alerts', 'Get notified when new jobs matching your target title and location are posted.', 'icon-badge-amber') }}
+  {{ page_head('bell-ring', 'Job Alerts', 'Save a search and hear about new jobs that match it.', 'icon-badge-amber') }}
 
-  <div class="tint tint-amber p-4 md:p-6 space-y-6">
-    <!-- Configure Alert Preferences -->
-    <div class="card p-6">
-      <h2 class="font-display font-semibold text-lg text-navy mb-4">Job Alert Configuration</h2>
-      <form id="alert-form" class="space-y-4">
-        <div class="grid sm:grid-cols-2 gap-4">
-          <div>
-            <label class="text-sm font-medium text-navy block mb-1">Keywords or Target Role</label>
-            <input type="text" id="alert-keywords" placeholder="e.g. Frontend Developer, Data Analyst" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo" value="{{ profile.headline or '' }}">
-          </div>
-          <div>
-            <label class="text-sm font-medium text-navy block mb-1">Preferred Location</label>
-            <input id="alert-location" data-geo-search class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5" value="{{ profile.pref_location or profile.location }}" placeholder="Type a city or country, e.g. Hyd, Mel, Berlin">
-          </div>
-          <div>
-            <label class="text-sm font-medium text-navy block mb-1">Industry</label>
-            <select id="alert-industry" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5">
-              {% for ind in industries %}
-              <option value="{{ ind }}">{{ ind }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div>
-            <label class="text-sm font-medium text-navy block mb-1">Notification Frequency</label>
-            <select id="alert-freq" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5">
-              <option value="daily">Daily digest on Dashboard (Recommended)</option>
-              <option value="instant">Instant notifications</option>
-              <option value="weekly">Weekly summary</option>
-            </select>
-          </div>
+  <section class="card p-6 mb-5" aria-labelledby="al-new">
+    <h2 id="al-new" class="font-display font-semibold text-lg text-navy mb-4">New alert</h2>
+    <form id="alert-form">
+      <div class="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label for="alert-keywords" class="text-sm font-medium text-navy block mb-1">Job title or keywords</label>
+          <input type="text" id="alert-keywords" maxlength="100" placeholder="e.g. Nurse, Data Analyst" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
         </div>
-        <div class="pt-2 flex justify-between items-center">
-          <p class="text-xs text-ink/60">Matching alerts automatically appear at the top of your Seeker Dashboard.</p>
-          <button type="submit" id="btn-save-alert" class="btn btn-primary btn-sm">Save Alert Preferences</button>
+        <div>
+          <label for="alert-location" class="text-sm font-medium text-navy block mb-1">Location</label>
+          <input id="alert-location" data-geo-search maxlength="160" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5" placeholder="Anywhere, or type a city or country">
         </div>
-      </form>
-    </div>
-
-    <!-- Active Matched Jobs Triggered by Alerts -->
-    {% if matching_alerts %}
-    <div class="card p-6">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="font-display font-semibold text-navy flex items-center gap-2">
-          <span>🔔</span> Active Job Alert Notifications ({{ matching_alerts|length }})
-        </h3>
-        <span class="chip chip-mint text-xs">Live Matches</span>
-      </div>
-      <ul class="space-y-3">
-        {% for m in matching_alerts %}
-        <li class="p-3.5 rounded-xl border border-grey-line bg-white flex items-center justify-between gap-4">
-          <div class="flex items-center gap-3 min-w-0">
-            <span class="w-10 h-10 rounded-xl flex items-center justify-center text-white text-xs font-bold shrink-0" data-bg="{{ m.job.company_color }}">{{ m.job.company_initials }}</span>
-            <div class="min-w-0">
-              <a href="{{ url_for('job_details', job_id=m.job.id) }}" class="font-bold text-navy hover:text-indigo text-sm block truncate">{{ m.job.title }}</a>
-              <p class="text-xs text-ink/60">{{ m.job.company }} · {{ m.job.location }} · {{ m.reason }}</p>
-            </div>
-          </div>
-          <a href="{{ url_for('job_details', job_id=m.job.id) }}" class="btn btn-soft btn-sm shrink-0">View Role</a>
-        </li>
+        {% for id, label, options in [('alert-industry', 'Industry', industries), ('alert-type', 'Job type', job_types), ('alert-mode', 'Workplace', work_modes)] %}
+        <div>
+          <label for="{{ id }}" class="text-sm font-medium text-navy block mb-1">{{ label }}</label>
+          <select id="{{ id }}" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5">
+            <option value="">Any</option>
+            {% for o in options %}<option>{{ o }}</option>{% endfor %}
+          </select>
+        </div>
         {% endfor %}
-      </ul>
-    </div>
-    {% endif %}
-
-    <!-- Active Alerts Profile Badge -->
-    <div class="card p-6">
-      <h3 class="font-display font-semibold text-navy mb-3">Saved Alert Criteria</h3>
-      <div class="flex items-center justify-between p-4 bg-white/70 border border-grey-line rounded-xl">
-        <div class="flex items-center gap-3">
-          <span class="icon-badge icon-badge-mint w-9 h-9"><i data-lucide="bell" class="w-4 h-4"></i></span>
-          <div>
-            <p class="font-medium text-sm text-navy" id="display-headline">{{ profile.headline or 'General Tech Roles' }}</p>
-            <p class="text-xs text-ink/50" id="display-loc">{{ profile.pref_location or profile.location or 'Anywhere in the world' }} · Daily Dashboard Digest</p>
-          </div>
+        <div>
+          <label for="alert-freq" class="text-sm font-medium text-navy block mb-1">How often</label>
+          <select id="alert-freq" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5">
+            {% for key, label in frequencies.items() if key != 'off' %}<option value="{{ key }}" {% if key == 'daily' %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
         </div>
-        <span class="chip chip-mint text-xs">Active</span>
       </div>
-    </div>
-  </div>
+      <div class="pt-4 flex justify-between items-center gap-3 flex-wrap">
+        <p class="text-xs text-ink/60">You get an email and a note under the bell. <a class="auth-link" href="{{ url_for('account.settings', role='seeker') }}">Email settings</a></p>
+        <button type="submit" class="btn btn-primary btn-sm">Create alert</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card p-6 mb-5" aria-labelledby="al-list">
+    <h2 id="al-list" class="font-display font-semibold text-lg text-navy mb-4">Your alerts <span class="text-sm font-normal text-ink/50">({{ searches|length }} of {{ max_searches }})</span></h2>
+    {% if searches %}
+    <ul class="space-y-3">
+      {% for s in searches %}
+      <li class="p-4 rounded-xl border border-grey-line flex items-center gap-3 flex-wrap" data-search-row="{{ s.id }}">
+        <div class="min-w-0 flex-1">
+          <a href="{{ s.url }}" class="font-semibold text-sm text-navy hover:text-indigo break-words">{{ s.name }}</a>
+          <p class="text-xs text-ink/55 break-words">{{ s.details or 'Anywhere' }}</p>
+        </div>
+        <label class="sr-only" for="freq-{{ s.id }}">How often for {{ s.name }}</label>
+        <select id="freq-{{ s.id }}" data-search-frequency="{{ s.id }}" class="text-sm border border-grey-line rounded-xl px-3 py-2">
+          {% for key, label in frequencies.items() %}<option value="{{ key }}" {% if s.frequency == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <button type="button" class="btn btn-outline btn-sm text-rose" data-search-delete="{{ s.id }}" aria-label="Delete alert {{ s.name }}">Delete</button>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-sm text-ink/60">You have no alerts yet. Create one above, or save a search in <a class="auth-link" href="{{ url_for('jobs') }}">Discover Jobs</a>.</p>
+    {% endif %}
+  </section>
+
+  {% if matching %}
+  <section class="card p-6" aria-labelledby="al-match">
+    <h2 id="al-match" class="font-display font-semibold text-lg text-navy mb-4">New this week</h2>
+    <ul class="space-y-3">
+      {% for j in matching %}
+      <li class="p-3.5 rounded-xl border border-grey-line flex items-center gap-3">
+        <span class="w-10 h-10 rounded-xl flex items-center justify-center text-white text-xs font-bold shrink-0" data-bg="{{ j.company_color }}">{{ j.company_initials }}</span>
+        <div class="min-w-0 flex-1">
+          <a href="{{ url_for('job_details', job_id=j.id) }}" class="font-semibold text-navy hover:text-indigo text-sm block truncate">{{ j.title }}</a>
+          <p class="text-xs text-ink/60 truncate">{{ j.company }} · {{ j.location }} · {{ salary_label(j) }}</p>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-  document.getElementById('alert-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const kw = document.getElementById('alert-keywords').value.trim();
-    const loc = document.getElementById('alert-location').value;
-    const freq = document.getElementById('alert-freq').value;
-
-    const btn = document.getElementById('btn-save-alert');
-    btn.disabled = true;
-    btn.textContent = 'Saving...';
-
-    try {
-      const res = await fetch('/api/seeker/alerts/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ keywords: kw, location: loc, frequency: freq })
-      });
-      const data = await res.json();
-      if (data.ok) {
-        document.getElementById('display-headline').textContent = kw || 'General Roles';
-        document.getElementById('display-loc').textContent = `${loc} · ${freq} alert`;
-        alert("Alert preferences saved! Matching job alerts will appear on your Seeker Dashboard.");
-      } else {
-        alert(data.error || "Failed to save alerts.");
-      }
-    } catch (err) {
-      alert("Error saving preferences.");
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Save Alert Preferences';
-    }
-  });
+const field = (id) => document.getElementById(id).value.trim();
+document.getElementById('alert-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pick = (id) => (field(id) ? [field(id)] : []);
+  const result = await seekerPost('/api/seeker/searches', {
+    keywords: field('alert-keywords'), location: field('alert-location'), frequency: field('alert-freq'),
+    filters: { industries: pick('alert-industry'), types: pick('alert-type'), modes: pick('alert-mode') } });
+  if (result) window.location.reload();
+});
+document.querySelectorAll('[data-search-frequency]').forEach((el) => el.addEventListener('change', async () => {
+  const result = await seekerPost(`/api/seeker/searches/${el.dataset.searchFrequency}/frequency`, { frequency: el.value });
+  if (result) showToast(el.value === 'off' ? 'Alert is off. Your search is still saved.' : 'Alert saved.');
+}));
+document.querySelectorAll('[data-search-delete]').forEach((el) => el.addEventListener('click', async () => {
+  if (await seekerPost(`/api/seeker/searches/${el.dataset.searchDelete}/delete`)) window.location.reload();
+}));
 </script>
 {% endblock %}

@@ -279,6 +279,8 @@ def setup():
         }
         if len(f["name"]) < 2:
             errors["company_name"] = "Enter your company name."
+        elif not (existing and db.same_name(existing["name"], f["name"])) and db.company_name_taken(f["name"], emp["id"]):
+            errors["company_name"] = "Another employer already uses this company name. Contact us if it is your company."
         if f["country"] not in v.COUNTRY_BY_CODE:
             errors["country"] = "Choose a country."
         if len(f["registered_name"]) < 2:

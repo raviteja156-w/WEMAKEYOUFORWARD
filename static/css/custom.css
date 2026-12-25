@@ -556,21 +556,10 @@ a.nx-premium-card:hover { transform: translateY(-2px); border-color: rgba(255,18
   background: radial-gradient(120% 80% at 100% 0%, rgba(108,92,245,0.28), transparent 60%), linear-gradient(180deg, #111A42, #0B1333);
   border: 1px solid rgba(139,125,250,0.4);
 }
-.nx-plan-inner { padding: 0.8rem; border-radius: 14px; background: rgba(6,11,28,0.55); border: 1px solid var(--line); }
-.nx-plan-slide { display: none; animation: nx-slide-in .45s cubic-bezier(.16,1,.3,1); }
-.nx-plan-slide.is-active { display: block; }
 .nx-plan-tag { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 10.5px; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 999px; }
 .nx-plan-art { width: 2.5rem; height: 2.5rem; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; font-size: 1.3rem; flex-shrink: 0;
   background: linear-gradient(135deg, rgba(47,107,255,0.35), rgba(108,92,245,0.35)); box-shadow: 0 8px 20px -8px rgba(108,92,245,0.8); }
 .nx-rocket { animation: nx-float 2.6s ease-in-out infinite; }
-.nx-plan-list { margin-top: 0.6rem; display: grid; gap: 0.3rem; font-size: 11.5px; color: var(--text-2); }
-.nx-plan-list li { display: flex; gap: 0.4rem; align-items: center; }
-.nx-plan-list li::before { content: '✓'; color: var(--mint); font-weight: 800; font-size: 11px; }
-.nx-plan-arrow { position: absolute; top: 50%; transform: translateY(-50%); z-index: 3; width: 1.5rem; height: 1.5rem; border-radius: 999px;
-  display: inline-flex; align-items: center; justify-content: center; color: #fff; background: #1A2557; border: 1px solid var(--line-2); }
-.nx-plan-arrow:hover { background: var(--indigo); }
-.nx-plan-dot { width: 0.45rem; height: 0.45rem; border-radius: 999px; background: rgba(255,255,255,0.25); transition: all .3s ease; }
-.nx-plan-dot.is-active { width: 1.1rem; background: linear-gradient(90deg, var(--blue), var(--mint)); }
 
 .nx-topbar {
   position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 0.85rem;
@@ -579,6 +568,13 @@ a.nx-premium-card:hover { transform: translateY(-2px); border-color: rgba(255,18
   border-bottom: 1px solid var(--line);
 }
 @media (min-width: 768px) { .nx-topbar { padding: 0 1.75rem; } }
+/* On phones the logo gives way, so the bell, messages and account buttons always fit. */
+@media (max-width: 639px) {
+  .nx-topbar { gap: 0.6rem; padding: 0 0.75rem; }
+  .nx-topbar-logo { min-width: 0; }
+  .nx-topbar-logo img { min-width: 0; max-width: min(240px, 100%); }
+  .nx-topbar .nx-user-chip { padding-right: 0.3rem; }
+}
 .nx-top-search {
   align-items: center; gap: 0.6rem; width: min(520px, 46vw); padding: 0.62rem 0.9rem; border-radius: 14px;
   background: rgba(17,27,62,0.85); border: 1px solid var(--line); transition: border-color .2s ease, box-shadow .2s ease;
@@ -815,3 +811,12 @@ body.nx-nudge-open .nx-side { z-index: 95; }
 @keyframes nx-target-pulse { 0%,100% { box-shadow: 0 0 0 2px #FF3B5C, 0 0 18px rgba(255,59,92,0.45); } 50% { box-shadow: 0 0 0 3px #FF6B87, 0 0 32px rgba(255,59,92,0.8); } }
 @keyframes nx-pop { from { opacity: 0; transform: translateY(14px) scale(.96); } to { opacity: 1; transform: none; } }
 @keyframes nx-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* ------------------------------------------------------ Inbox, badges, application stages -- */
+.jf-count { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: #E0315A; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 18px; text-align: center; }
+.jf-message { max-width: 85%; padding: 0.75rem 1rem; border-radius: 14px; border: 1px solid var(--line); width: fit-content; }
+.jf-message.is-mine { margin-left: auto; background: rgba(108,92,245,0.16); }
+.status-Offer, .nx-dark .status-Offer { background: rgba(255,183,74,0.16); color: #FFCF85; }
+.status-Hired, .nx-dark .status-Hired { background: rgba(43,224,190,0.2); color: #5EF0D2; }
+.btn-danger { background: #C2264C; color: #fff; }

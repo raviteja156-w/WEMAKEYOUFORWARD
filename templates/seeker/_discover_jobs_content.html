@@ -1,5 +1,4 @@
-{% set is_preview = preview_mode|default(false) %}
-<div class="nx-discover-page" data-preview-mode="{{ 'true' if is_preview else 'false' }}">
+<div class="nx-discover-page">
   <div class="nx-discover-main">
     <section class="nx-discover-hero" aria-labelledby="nx-discover-title">
       <div class="nx-discover-banner" role="img" aria-label="Sydney Harbour and the Australian skyline"></div>
@@ -94,34 +93,40 @@
       </section>
 
       <aside class="nx-discover-insights" aria-label="Job search tools">
+        {% if seeker_user %}
         <section class="nx-discover-side-panel nx-saved-searches-panel">
           <div class="nx-discover-side-heading"><i data-lucide="bookmark"></i>
-            <h2>Saved Searches</h2><a href="#saved-searches" id="discover-view-saved">View all <i
-                data-lucide="arrow-right"></i></a>
+            <h2>Saved Searches</h2><a href="{{ url_for('seeker.alerts') }}">View all <i data-lucide="arrow-right"></i></a>
           </div>
-          <div class="nx-discover-saved-search" role="button" tabindex="0" data-saved-search="Python Developer"><span
-              class="nx-side-search-icon"><i data-lucide="plus-circle"></i></span><span><strong>Python
-                Developer</strong><small>Sydney, NSW · Full-time</small></span><i data-lucide="bell"
-              class="nx-side-bell"></i><i data-lucide="more-vertical" class="nx-side-more"></i></div>
-          <div class="nx-discover-saved-search" role="button" tabindex="0" data-saved-search="Data Analyst"><span
-              class="nx-side-search-icon"><i data-lucide="briefcase-business"></i></span><span><strong>Data
-                Analyst</strong><small>Melbourne, VIC · Hybrid</small></span><i data-lucide="bell"
-              class="nx-side-bell"></i><i data-lucide="more-vertical" class="nx-side-more"></i></div>
-          <div class="nx-discover-saved-search" role="button" tabindex="0" data-saved-search="Software Engineer"><span
-              class="nx-side-search-icon"><i data-lucide="settings"></i></span><span><strong>Software
-                Engineer</strong><small>Remote · Full-time</small></span><i data-lucide="bell"
-              class="nx-side-bell"></i><i data-lucide="more-vertical" class="nx-side-more"></i></div>
+          <div id="discover-saved-list">
+            {% for s in searches %}
+            <a class="nx-discover-saved-search" href="{{ s.url }}"><span class="nx-side-search-icon"><i data-lucide="search"></i></span><span><strong>{{ s.name }}</strong><small>{{ s.details or 'Anywhere' }}</small></span></a>
+            {% else %}
+            <p id="discover-no-searches" class="text-xs text-cream/60 p-4">Nothing saved yet. Search for a job, then create an alert below to keep the search.</p>
+            {% endfor %}
+          </div>
         </section>
+        {% endif %}
 
+        {% if demo_role != 'employer' %}
         <section class="nx-discover-alert-panel">
           <div class="nx-discover-alert-heading"><i data-lucide="bell-ring"></i>
             <div>
               <h2>Job Alerts</h2>
-              <p>Get notified when new jobs match your preferences.</p>
+              <p>Save this search and hear about new jobs that match it.</p>
             </div>
           </div>
+          {% if seeker_user %}
+          <label class="text-xs text-cream/70 block mb-2">How often
+            <select id="discover-alert-frequency" class="w-full mt-1 rounded-xl px-3 py-2 text-sm">
+              {% for key, label in frequencies.items() if key != 'off' %}<option value="{{ key }}" {% if key == 'daily' %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></label>
           <button type="button" id="discover-create-alert"><i data-lucide="bell"></i>Create Job Alert</button>
+          {% else %}
+          <a class="btn btn-primary btn-sm w-full justify-center" href="{{ url_for('seeker.login', next=url_for('seeker.alerts')) }}">Log in to create an alert</a>
+          {% endif %}
         </section>
+        {% endif %}
 
         <section class="nx-discover-side-panel nx-discover-categories-panel">
           <div class="nx-discover-side-heading">
@@ -132,8 +137,7 @@
             {% for industry in industries %}
             <button type="button" class="nx-discover-category" data-category="{{ industry }}"><span
                 class="nx-category-icon nx-category-{{ loop.index0 % 7 }}"><i
-                  data-lucide="{{ ['briefcase-business','chart-no-axes-column-increasing','palette','layers','headset','megaphone','boxes'][loop.index0 % 7] }}"></i></span><span>{{
-                industry if industry != 'Technology' else 'Software Engineering' }}</span><strong
+                  data-lucide="{{ ['briefcase-business','chart-no-axes-column-increasing','palette','layers','headset','megaphone','boxes'][loop.index0 % 7] }}"></i></span><span>{{ industry }}</span><strong
                 data-category-count="{{ industry }}">0</strong></button>
             {% endfor %}
           </div>
@@ -142,4 +146,3 @@
     </div>
   </div>
 </div>
-<div class="nx-discover-toast" id="nx-discover-toast" aria-live="polite" role="status"></div>

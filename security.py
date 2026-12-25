@@ -8,6 +8,21 @@ from flask import abort, g, request, current_app
 
 _hits = defaultdict(deque)
 
+def too_often(key, limit, seconds=60):
+    """Count one use of `key`. True when there were already `limit` uses in the last `seconds` (per server process)."""
+    now = time.time()
+    q = _hits[key]
+    while q and now - q[0] > seconds:
+        q.popleft()
+    if len(q) >= limit:
+        return True
+    q.append(now)
+    if len(_hits) > 10000:
+        for k in [k for k, times in list(_hits.items()) if not times or now - times[-1] > 3600]:
+            _hits.pop(k, None)
+    return False
+
+
 def csp_nonce():
     """One random value per page. Inline <script> tags that carry it may run on the admin pages; injected ones can't."""
     if "csp_nonce" not in g:
@@ -82,21 +97,8 @@ def install_security(app, admin_prefix=None):
         if request.method == "POST" and (
                 path.endswith(("/login", "/register", "/forgot", "/verify")) or "/reset" in path
                 or path.startswith(("/auth", "/api/auth"))):
-            now = time.time()
-            key = (request.remote_addr or "unknown", path)
-            q = _hits[key]
-            while q and now - q[0] > 60:
-                q.popleft()
-            if len(q) >= int(os.getenv("AUTH_RATE_LIMIT_PER_MINUTE", "20")):
+            if too_often((request.remote_addr or "unknown", path), int(os.getenv("AUTH_RATE_LIMIT_PER_MINUTE", "20"))):
                 abort(429)
-            q.append(now)
-            if len(_hits) > 10000:
-                cutoff = now - 60
-                for k in list(_hits):
-                    while _hits[k] and _hits[k][0] < cutoff:
-                        _hits[k].popleft()
-                    if not _hits[k]:
-                        _hits.pop(k, None)
 
     @app.after_request
     def add_security_headers(response):

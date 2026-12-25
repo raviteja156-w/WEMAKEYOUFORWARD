@@ -12,11 +12,10 @@ Scores every live job against a seeker's profile + resume + skills + preferences
     job type ............. 4   full-time / part-time / ...
 
 Unset preferences earn half credit so new users aren't punished for leaving them blank.
-Free plan shows the top FREE_PLAN_LIMIT matches; Premium shows every match above MATCH_THRESHOLD.
+Every job seeker sees every match at or above MATCH_THRESHOLD.
 """
 import re
 
-FREE_PLAN_LIMIT = 3
 MATCH_THRESHOLD = 40
 
 W_SKILLS, W_TITLE, W_LOCATION, W_MODE, W_TYPE = 60, 25, 7, 4, 4
@@ -99,10 +98,3 @@ def rank_jobs(jobs, profile, resume=None, exclude_ids=()):
             ranked.append({"job": job, "score": score, "matched": matched})
     ranked.sort(key=lambda m: (-m["score"], m["job"]["posted_days_ago"], m["job"]["id"]))
     return ranked
-
-
-def split_by_plan(ranked, is_premium):
-    """(visible, locked_count). Free users see FREE_PLAN_LIMIT matches; the rest are locked."""
-    if is_premium:
-        return ranked, 0
-    return ranked[:FREE_PLAN_LIMIT], max(0, len(ranked) - FREE_PLAN_LIMIT)

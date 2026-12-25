@@ -1,26 +1,28 @@
 {% extends "base.html" %}
 {% block title %}Applicant Management — JOBFLEX{% endblock %}
 {% block content %}
+{% set next_step = {'New': ('Shortlisted', 'Shortlist'), 'Shortlisted': ('Interview', 'Invite to interview'),
+                    'Interview': ('Offer', 'Make offer'), 'Offer': ('Hired', 'Mark hired')} %}
 
 <div class="max-w-7xl mx-auto px-5 md:px-8 py-8 md:py-10">
   <div class="mb-8 flex items-center gap-3">
     <span class="icon-badge icon-badge-indigo w-11 h-11"><i data-lucide="users" class="w-5 h-5"></i></span>
     <div>
       <h1 class="font-display text-2xl md:text-3xl font-bold text-cream tracking-tight">Applicant management</h1>
-      <p class="text-sm text-cream/50 mt-1">Move candidates through your hiring pipeline.</p>
+      <p class="text-sm text-cream/50 mt-1">{% if only_job %}Applicants for <strong class="text-cream">{{ only_job.title }}</strong>. <a class="nx-link" href="{{ url_for('applicants') }}">Show all jobs</a>{% else %}Applicants see each change you make here and get an email about it.{% endif %}</p>
     </div>
   </div>
 
   <div class="flex gap-5 overflow-x-auto pb-4 scrollbar-thin -mx-5 px-5 md:mx-0 md:px-0" id="pipeline-board">
     {% for stage in stages %}
-    <div class="flex-none w-[280px] md:w-auto md:flex-1" data-column="{{ stage }}">
+    <div class="flex-none w-[280px]" data-column="{{ stage }}">
       <div class="flex items-center justify-between mb-3 px-1">
-        <h2 class="font-display font-semibold text-cream text-sm">{{ stage }}</h2>
-        <span class="chip chip-on-navy" data-column-count="{{ stage }}">{{ grouped[stage]|length }}</span>
+        <h2 class="font-display font-semibold text-cream text-sm">{{ 'Not selected' if stage == 'Rejected' else stage }}</h2>
+        <span class="chip chip-on-navy">{{ grouped[stage]|length }}</span>
       </div>
-      <div class="flex flex-col gap-3 min-h-[80px]" data-column-body="{{ stage }}">
+      <div class="flex flex-col gap-3 min-h-[80px]">
         {% for c in grouped[stage] %}
-        <div class="card p-4" data-candidate-card="{{ c.id }}" data-stage="{{ c.stage }}">
+        <div class="card p-4" data-candidate-card="{{ c.id }}">
           <div class="flex items-center gap-3 mb-3">
             <span class="w-10 h-10 rounded-full bg-cream-dim text-navy flex items-center justify-center text-xs font-bold shrink-0">{{ c.avatar_initials }}</span>
             <div class="min-w-0">
@@ -32,71 +34,82 @@
           <div class="flex flex-wrap gap-1 mb-3">
             {% for s in c.skills[:3] %}<span class="chip text-[11px]">{{ s }}</span>{% endfor %}
           </div>
+          {% if stage == 'Interview' %}
+          <p class="text-xs text-ink/70 mb-2">Interview: {% if c.interview_at %}<time class="font-medium text-navy" data-local datetime="{{ c.interview_at }}">{{ c.interview_at[:16]|replace('T', ' ') }} UTC</time>{% else %}<span class="font-medium text-navy">no time set</span>{% endif %}
+            <button type="button" class="auth-link" data-move="Interview" data-id="{{ c.id }}">Change</button></p>
+          {% endif %}
           <p class="text-xs text-ink/40 mb-3">Applied {{ c.applied_date }}</p>
           <div class="flex flex-wrap gap-1.5">
-            <button class="btn btn-outline btn-sm !py-1.5" data-view-profile="{{ c.id }}">View Profile</button>
-            {% if c.stage == 'New' %}
-            <button class="btn btn-accent btn-sm !py-1.5" data-move-candidate="{{ c.id }}" data-target-stage="Shortlisted">Shortlist</button>
-            {% elif c.stage == 'Shortlisted' %}
-            <button class="btn btn-accent btn-sm !py-1.5" data-move-candidate="{{ c.id }}" data-target-stage="Interview">Move to Interview</button>
-            {% elif c.stage == 'Interview' %}
-            <button class="btn btn-accent btn-sm !py-1.5" data-move-candidate="{{ c.id }}" data-target-stage="Hired">Mark Hired</button>
+            {% if stage in next_step %}
+            <button type="button" class="btn btn-accent btn-sm !py-1.5" data-move="{{ next_step[stage][0] }}" data-id="{{ c.id }}">{{ next_step[stage][1] }}</button>
             {% endif %}
-            <button class="btn btn-ghost btn-sm !py-1.5" data-contact-candidate="{{ c.name }}">Contact</button>
-            <button class="btn btn-ghost btn-sm !py-1.5 text-rose" data-delete-application="{{ c.id }}" title="Permanently delete this application"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+            <button type="button" class="btn btn-outline btn-sm !py-1.5" data-view-profile="{{ c.id }}">View profile</button>
+            <a class="btn btn-ghost btn-sm !py-1.5" href="{{ url_for('inbox.conversation', role='employer', application_id=c.id) }}">Message</a>
+            <button type="button" class="btn btn-ghost btn-sm !py-1.5 text-rose" data-delete-application="{{ c.id }}" aria-label="Delete the application of {{ c.name }}"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
           </div>
+          <label class="block text-xs text-ink/50 mt-3">Move to
+            <select data-move-select data-id="{{ c.id }}" class="text-xs border border-grey-line rounded-xl px-2 py-1.5">
+              {% for s in stages %}<option value="{{ s }}" {% if s == stage %}selected{% endif %}>{{ 'Not selected' if s == 'Rejected' else s }}</option>{% endfor %}
+            </select>
+          </label>
         </div>
+        {% else %}
+        <p class="text-xs text-cream/50 text-center py-6">No candidates here yet.</p>
         {% endfor %}
-        {% if not grouped[stage] %}
-        <p class="text-xs text-cream/30 text-center py-6" data-empty-label="{{ stage }}">No candidates here yet.</p>
-        {% endif %}
       </div>
     </div>
     {% endfor %}
   </div>
 </div>
 
-<!-- Profile modal -->
+<!-- Profile -->
 <div class="nx-overlay" id="profile-modal-overlay" onclick="closeModal('profile-modal')"></div>
-<div class="nx-modal card p-6" id="profile-modal">
+<div class="nx-modal card p-6" id="profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-title">
   <div class="flex items-center justify-between mb-4">
-    <h3 class="font-display font-semibold text-lg text-navy">Candidate profile</h3>
-    <button onclick="closeModal('profile-modal')" class="btn btn-ghost btn-sm !px-2"><i data-lucide="x" class="w-5 h-5"></i></button>
+    <h3 id="profile-title" class="font-display font-semibold text-lg text-navy">Candidate profile</h3>
+    <button type="button" onclick="closeModal('profile-modal')" class="btn btn-ghost btn-sm !px-2" aria-label="Close"><i data-lucide="x" class="w-5 h-5"></i></button>
   </div>
   <div id="profile-modal-body" class="text-sm text-ink/70"></div>
 </div>
 
+<!-- Interview -->
+<div class="nx-overlay" id="interview-modal-overlay" onclick="cancelMove('interview-modal')"></div>
+<div class="nx-modal card p-6" id="interview-modal" role="dialog" aria-modal="true" aria-labelledby="interview-title">
+  <form id="interview-form" class="space-y-4">
+    <h3 id="interview-title" class="font-display font-semibold text-lg text-navy">Invite <span data-person></span> to an interview</h3>
+    <div>
+      <label for="interview-at" class="text-sm font-medium text-navy block mb-1.5">Date and time <span class="text-ink/40 font-normal">(leave empty if you will agree on it later)</span></label>
+      <input type="datetime-local" id="interview-at" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5">
+      <p class="text-xs text-ink/50 mt-1">Your time zone: <span id="interview-zone"></span></p>
+    </div>
+    <div>
+      <label for="interview-details" class="text-sm font-medium text-navy block mb-1.5">Details for the applicant</label>
+      <textarea id="interview-details" rows="4" maxlength="1000" placeholder="Address or video link, who they will meet, what to bring" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5"></textarea>
+    </div>
+    <div class="flex justify-end gap-2">
+      <button type="button" class="btn btn-outline" onclick="cancelMove('interview-modal')">Cancel</button>
+      <button type="submit" class="btn btn-accent">Save and tell the applicant</button>
+    </div>
+  </form>
+</div>
+
+<!-- Not selected -->
+<div class="nx-overlay" id="reject-modal-overlay" onclick="cancelMove('reject-modal')"></div>
+<div class="nx-modal card p-6" id="reject-modal" role="dialog" aria-modal="true" aria-labelledby="reject-title">
+  <form id="reject-form" class="space-y-4">
+    <h3 id="reject-title" class="font-display font-semibold text-lg text-navy">Do not continue with <span data-person></span>?</h3>
+    <div>
+      <label for="reject-feedback" class="text-sm font-medium text-navy block mb-1.5">Feedback <span class="text-ink/40 font-normal">(optional, the applicant can read it)</span></label>
+      <textarea id="reject-feedback" rows="4" maxlength="1000" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5"></textarea>
+    </div>
+    <div class="flex justify-end gap-2">
+      <button type="button" class="btn btn-outline" onclick="cancelMove('reject-modal')">Cancel</button>
+      <button type="submit" class="btn btn-primary">Save and tell the applicant</button>
+    </div>
+  </form>
+</div>
 {% endblock %}
 {% block scripts %}
-<script id="candidates-data" type="application/json">{{ (grouped['New'] + grouped['Shortlisted'] + grouped['Interview'] + grouped['Hired']) | tojson }}</script>
-<script>
-  window.JOBFLEX_CANDIDATES = window.NEXORA_CANDIDATES = JSON.parse(document.getElementById('candidates-data').textContent || '[]');
-  document.addEventListener('click', function(e) {
-    const vp = e.target.closest('[data-view-profile]');
-    if (vp && window.viewProfile) { e.preventDefault(); window.viewProfile(Number(vp.getAttribute('data-view-profile'))); return; }
-    const del = e.target.closest('[data-delete-application]');
-    if (del) {
-      e.preventDefault();
-      const id = del.getAttribute('data-delete-application');
-      if (!confirm('Permanently delete this application? This cannot be undone.')) return;
-      fetch('/api/employer/applications/' + id + '/delete', { method: 'POST', credentials: 'same-origin' })
-        .then((r) => r.json()).then((res) => {
-          if (!res.ok) { alert(res.error || 'Could not delete the application.'); return; }
-          const card = document.querySelector('[data-candidate-card="' + id + '"]');
-          const stage = card && card.getAttribute('data-stage');
-          card && card.remove();
-          const chip = stage && document.querySelector('[data-column-count="' + stage + '"]');
-          if (chip) chip.textContent = Math.max(0, Number(chip.textContent) - 1);
-          window.JOBFLEX_CANDIDATES = (window.JOBFLEX_CANDIDATES || []).filter((c) => String(c.id) !== String(id));
-          if (typeof showToast === 'function') showToast('Application deleted.', { icon: 'trash-2' });
-        }).catch(() => alert('Network error while deleting the application.'));
-      return;
-    }
-    const mc = e.target.closest('[data-move-candidate]');
-    if (mc && window.moveStage) { e.preventDefault(); window.moveStage(Number(mc.getAttribute('data-move-candidate')), mc.getAttribute('data-target-stage')); return; }
-    const cc = e.target.closest('[data-contact-candidate]');
-    if (cc && window.contactCandidate) { e.preventDefault(); window.contactCandidate(cc.getAttribute('data-contact-candidate')); return; }
-  });
-</script>
+<script id="candidates-data" type="application/json">{{ candidates|tojson }}</script>
 <script src="{{ url_for('static', filename='js/employer_applicants.js') }}"></script>
 {% endblock %}

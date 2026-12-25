@@ -33,8 +33,8 @@
           <p class="text-xs text-rose mt-1 hidden" data-error="title">Please enter a job title.</p>
         </div>
         <div class="sm:col-span-2">
-          <label class="text-sm font-medium text-navy block mb-1.5">Description</label>
-          <textarea name="description" rows="4" placeholder="Describe the role..." class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo"></textarea>
+          <label class="text-sm font-medium text-navy block mb-1.5" for="job-description">Description</label>
+          <textarea required id="job-description" name="description" rows="4" maxlength="5000" placeholder="Describe the role..." class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo"></textarea>
         </div>
         <div>
           <label class="text-sm font-medium text-navy block mb-1.5">Job location <span class="text-ink/40 font-normal">(any country)</span></label>
@@ -48,15 +48,15 @@
         </div>
         <div>
           <label class="text-sm font-medium text-navy block mb-1.5">Salary min (per year, local currency)</label>
-          <input name="salary_min" type="number" step="1000" placeholder="70000" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
+          <input required min="0" max="10000000" aria-label="Salary min" name="salary_min" type="number" step="any" placeholder="70000" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
         </div>
         <div>
           <label class="text-sm font-medium text-navy block mb-1.5">Salary max (per year, local currency)</label>
-          <input name="salary_max" type="number" step="1000" placeholder="95000" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
+          <input required min="0" max="10000000" aria-label="Salary max" name="salary_max" type="number" step="any" placeholder="95000" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
         </div>
         <div class="sm:col-span-2">
-          <label class="text-sm font-medium text-navy block mb-1.5">Closing date</label>
-          <input name="closing_date" type="date" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo sm:w-1/2">
+          <label class="text-sm font-medium text-navy block mb-1.5" for="closing-date">Closing date <span class="text-ink/40 font-normal">(optional, if you want to stop before 30 days)</span></label>
+          <input id="closing-date" name="closing_date" type="date" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo sm:w-1/2">
         </div>
       </div>
     </div>
@@ -87,6 +87,12 @@
           <label class="text-sm font-medium text-navy block mb-1.5">Key skills <span class="text-ink/40 font-normal">(comma separated)</span></label>
           <input name="skills" type="text" placeholder="React, TypeScript, Figma" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
         </div>
+        {% for key, label in [('responsibilities', 'Responsibilities'), ('requirements', 'Requirements'), ('benefits', 'Benefits')] %}
+        <div class="sm:col-span-2">
+          <label class="text-sm font-medium text-navy block mb-1.5" for="job-{{ key }}">{{ label }} <span class="text-ink/40 font-normal">(optional, one per line)</span></label>
+          <textarea id="job-{{ key }}" name="{{ key }}" rows="3" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo"></textarea>
+        </div>
+        {% endfor %}
       </div>
     </div>
 
@@ -117,9 +123,12 @@
           {% if stripe_enabled %}
           <p class="text-sm font-semibold text-navy">Secure payment with Stripe</p>
           <p class="text-xs text-ink/55 mt-1 leading-relaxed">You'll be taken to Stripe's secure checkout to pay by card, Apple Pay or Google Pay. Your card details are entered on Stripe only and never reach JOBFLEX. Your job goes live as soon as the payment is confirmed.</p>
+          {% elif demo_enabled %}
+          <p class="text-sm font-semibold text-navy">Test site: no payment is taken</p>
+          <p class="text-xs text-ink/55 mt-1 leading-relaxed">This is a test version of JOBFLEX. Your job is published straight away.</p>
           {% else %}
-          <p class="text-sm font-semibold text-navy">Demo checkout</p>
-          <p class="text-xs text-ink/55 mt-1 leading-relaxed">Online payments are not switched on for this server yet, so no payment is taken - your job is published straight away.</p>
+          <p class="text-sm font-semibold text-navy">Payments are not available right now</p>
+          <p class="text-xs text-ink/55 mt-1 leading-relaxed">You can save this job as a draft and publish it from your dashboard later.</p>
           {% endif %}
         </div>
       </div>

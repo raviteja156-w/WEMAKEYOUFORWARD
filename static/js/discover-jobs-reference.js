@@ -1,49 +1,19 @@
 (function () {
   'use strict';
-  const jobs = Array.isArray(window.JOBFLEX_JOBS || window.NEXORA_JOBS) ? (window.JOBFLEX_JOBS || window.NEXORA_JOBS) : [];
+  const jobs = Array.isArray(window.JOBFLEX_JOBS) ? window.JOBFLEX_JOBS : [];
   const opts = window.JOBFLEX_FILTER_OPTIONS || window.NEXORA_FILTER_OPTIONS || {};
   const savedIds = new Set((window.JOBFLEX_SAVED || window.NEXORA_SAVED || []).map(Number));
   const appliedIds = new Set((window.JOBFLEX_APPLIED || window.NEXORA_APPLIED || []).map(Number));
-  const preview = Boolean(window.JOBFLEX_PREVIEW !== undefined ? window.JOBFLEX_PREVIEW : window.NEXORA_PREVIEW);
   const state = { keyword: '', location: '', type: '', experience: '', modes: new Set(), types: new Set(), industries: new Set(), minSalary: 0, sort: 'relevance' };
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const fmt = value => Number(value || 0).toLocaleString('en-AU');
   const postedLabel = days => Number(days) <= 0 ? 'Today' : Number(days) === 1 ? '1 day ago' : Number(days) < 7 ? `${days} days ago` : Number(days) < 14 ? '1 week ago' : `${Math.floor(Number(days) / 7)} weeks ago`;
-  const companyLogoClass = company => {
-    const c = String(company || '').toLowerCase();
-    if (c.includes('google')) return 'nx-logo-google';
-    if (c.includes('canva')) return 'nx-logo-canva';
-    if (c.includes('atlassian')) return 'nx-logo-atlassian';
-    if (c.includes('commonwealth') || c.includes('cba')) return 'nx-logo-cba';
-    if (c.includes('seek')) return 'nx-logo-seek';
-    if (c.includes('deloitte')) return 'nx-logo-deloitte';
-    if (c.includes('woolworth')) return 'nx-logo-woolworths';
-    return '';
-  };
-  const logoContents = job => {
-    const c = String(job.company || '').toLowerCase();
-    if (c.includes('canva')) return 'Canva';
-    if (c.includes('google')) return 'G';
-    if (c.includes('seek')) return '✣';
-    if (c.includes('deloitte')) return 'D<span style="color:#65bd45">.</span>';
-    if (c.includes('woolworth')) return '✿';
-    return escapeHtml(job.company_initials || String(job.company || 'NX').slice(0, 2).toUpperCase());
-  };
-
-  function showNotice(message) {
-    if (!preview && typeof window.showToast === 'function') { window.showToast(message, { icon: 'info' }); return; }
-    const toast = $('#nx-discover-toast');
-    if (!toast) return;
-    toast.textContent = message; toast.classList.add('is-visible');
-    window.clearTimeout(showNotice.timer); showNotice.timer = window.setTimeout(() => toast.classList.remove('is-visible'), 3000);
-  }
-
   /* ---- search helpers: every typed word must match (title / company / skills / industry / place) ---- */
   const norm = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9+#.\s-]/g, ' ').replace(/\s+/g, ' ').trim();
   const tokens = text => norm(text).split(' ').filter(Boolean);
-  const SYNONYMS = { dev: 'developer', developer: 'engineer', swe: 'software engineer', js: 'javascript', ml: 'machine learning', ai: 'machine learning', ux: 'design', ui: 'design', hr: 'people', infosec: 'security', cyber: 'security' };
+  const SYNONYMS = opts.synonyms || {};     // the same list the job alerts use (job_alerts.py)
   function haystack(job) {
     return {
       title: norm(job.title), company: norm(job.company),
@@ -85,7 +55,7 @@
     if (state.experience && job.experience !== state.experience) return false;
     if (state.modes.size && !state.modes.has(job.mode)) return false;
     if (state.types.size && !state.types.has(job.type)) return false;
-    if (state.industries.size && !state.industries.has(industry)) return false;
+    if (state.industries.size && !state.industries.has(job.industry)) return false;
     if (Number(job.salary_max || 0) < state.minSalary) return false;
     return true;
   }
@@ -114,17 +84,15 @@
     const tags = (Array.isArray(job.tags) ? job.tags : []).slice(0, 4).map(t => `<span class="nx-discover-tag">${escapeHtml(t)}</span>`).join('');
     const featured = job.featured ? '<span class="nx-discover-featured"><i data-lucide="star"></i>Featured</span>' : '';
     const urgent = job.urgent ? '<span class="nx-discover-featured nx-discover-urgent">Urgent hire</span>' : '';
-    const rating = job.rating ? `<span class="nx-discover-rating"><b>★</b>${escapeHtml(job.rating)}${job.reviews ? ` (${escapeHtml(job.reviews)} reviews)` : ''}</span>` : '';
-    const logoClass = companyLogoClass(job.company);
     const logoColor = /^#[0-9a-f]{3,8}$/i.test(String(job.company_color || '')) ? job.company_color : '#147de5';
     const isEmployer = (window.JOBFLEX_ROLE || window.NEXORA_ROLE) === 'employer';
     const showQuickApply = !isEmployer;
     const viewBtn = isEmployer ? `<a class="nx-discover-apply-button" href="/jobs/${id}">View job <i data-lucide="arrow-right"></i></a>` : '';
     return `<article class="nx-discover-job-card" data-job-card="${id}">
-      <span class="nx-discover-job-logo ${logoClass}" style="${logoClass ? '' : `background:${logoColor};color:#fff`}" aria-label="${escapeHtml(job.company)} logo">${logoContents(job)}</span>
+      <span class="nx-discover-job-logo" style="background:${logoColor};color:#fff" aria-hidden="true">${escapeHtml(job.company_initials)}</span>
       <div class="nx-discover-job-info">
         <div class="nx-discover-job-title-row"><a class="nx-discover-job-title" href="/jobs/${id}">${hl(job.title)}</a>${featured}${urgent}</div>
-        <div class="nx-discover-company">${hl(job.company)}${rating}</div>
+        <div class="nx-discover-company">${hl(job.company)}</div>
         <div class="nx-discover-tags">${tags}</div>
       </div>
       <div class="nx-discover-job-meta">
@@ -188,11 +156,21 @@
     $('#active-clear-all')?.addEventListener('click', clearFilters);
   }
 
+  function currentFilters() {
+    return { industries: [...state.industries], types: [...new Set([...state.types, state.type].filter(Boolean))], modes: [...state.modes],
+      experience: state.experience, min_salary: state.minSalary };
+  }
+
   function syncUrl() {
     try {
       const url = new URL(window.location.href);
-      state.keyword.trim() ? url.searchParams.set('q', state.keyword.trim()) : url.searchParams.delete('q');
-      state.location.trim() ? url.searchParams.set('location', state.location.trim()) : url.searchParams.delete('location');
+      const filters = currentFilters();
+      const values = { q: [state.keyword.trim()], location: [state.location.trim()], type: filters.types, mode: filters.modes,
+        industry: filters.industries, experience: [filters.experience], salary: [filters.min_salary || ''] };
+      Object.entries(values).forEach(([name, list]) => {
+        url.searchParams.delete(name);
+        list.filter(Boolean).forEach(value => url.searchParams.append(name, value));
+      });
       window.history.replaceState(null, '', url);
     } catch (_) { /* non-critical */ }
   }
@@ -216,34 +194,33 @@
     render();
   }
 
-  window.nxDiscoverSave = function (id, button) {
-    if (preview) {
-      if (savedIds.has(id)) savedIds.delete(id); else savedIds.add(id);
-      button.classList.toggle('is-saved', savedIds.has(id));
-      button.innerHTML = `<i data-lucide="bookmark" ${savedIds.has(id) ? 'fill="currentColor"' : ''}></i><span data-save-label>${savedIds.has(id) ? 'Saved' : 'Save'}</span>`;
-      if (window.lucide) window.lucide.createIcons();
-      showNotice(savedIds.has(id) ? 'Job saved to your demo list.' : 'Removed from your demo saved list.');
-      return;
-    }
-    if (typeof window.toggleSaveJob === 'function') window.toggleSaveJob(id);
-    else showNotice('Save jobs requires the application API to be running.');
-  };
+  window.nxDiscoverSave = id => window.toggleSaveJob(id);
+  window.nxDiscoverApply = (id, button) => window.quickApply(id, button);
 
-  window.nxDiscoverApply = function (id, button) {
-    if (preview) {
-      appliedIds.add(id); button.disabled = true; button.textContent = 'Applied';
-      showNotice('Demo application submitted. This preview does not save data.');
-      return;
-    }
-    if (typeof window.quickApply === 'function') window.quickApply(id, button);
-    else showNotice('Applying requires the application API to be running.');
-  };
+  async function createAlert() {
+    const result = await seekerPost('/api/seeker/searches', { keywords: state.keyword, location: state.location,
+      filters: currentFilters(), frequency: $('#discover-alert-frequency').value });
+    if (!result) return;
+    const link = document.createElement('a');
+    link.className = 'nx-discover-saved-search'; link.href = result.search.url;
+    link.innerHTML = `<span class="nx-side-search-icon"><i data-lucide="search"></i></span><span><strong>${escapeHtml(result.search.name)}</strong><small>${escapeHtml(result.search.details || 'Anywhere')}</small></span>`;
+    $('#discover-saved-list').prepend(link);
+    $('#discover-no-searches')?.remove();
+    if (window.lucide) window.lucide.createIcons();
+    showToast('Job alert created. New matching jobs will show up under the bell and in your email.', { icon: 'bell-ring' });
+  }
 
   document.addEventListener('DOMContentLoaded', function () {
     const params = new URLSearchParams(window.location.search);
     if (params.get('q')) $('#filter-keyword').value = params.get('q');
     if (params.get('location')) $('#filter-location').value = params.get('location');
-    if (params.get('industry')) state.industries.add(params.get('industry'));
+    params.getAll('industry').forEach(v => state.industries.add(v));
+    params.getAll('type').forEach(v => state.types.add(v));
+    params.getAll('mode').forEach(v => state.modes.add(v));
+    if ((opts.experienceLevels || []).includes(params.get('experience'))) $('#discover-filter-experience').value = params.get('experience');
+    state.minSalary = Math.max(0, Number(params.get('salary')) || 0);
+    $('#discover-min-salary').value = String(state.minSalary);
+    $('#discover-min-salary-label').textContent = `A$${fmt(state.minSalary)}+`;
     const globalQuery = $('#nx-discover-global-query');
     if (globalQuery) globalQuery.value = params.get('q') || '';
     collectFields();
@@ -271,12 +248,7 @@
     $('#discover-min-salary').addEventListener('input', event => { state.minSalary = Number(event.target.value); $('#discover-min-salary-label').textContent = `A$${fmt(state.minSalary)}+`; render(); });
     $('#discover-more-toggle').addEventListener('click', () => { const panel = $('#discover-more-panel'); panel.hidden = !panel.hidden; $('#discover-more-toggle').setAttribute('aria-expanded', String(!panel.hidden)); });
     $('#discover-clear-filters').addEventListener('click', clearFilters); $('#discover-empty-clear').addEventListener('click', clearFilters);
-    $$('[data-saved-search]').forEach(el => {
-      const applySavedSearch = () => { $('#filter-keyword').value = el.dataset.savedSearch; collectFields(); render(); window.scrollTo({ top:0, behavior:'smooth' }); };
-      el.addEventListener('click', applySavedSearch); el.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); applySavedSearch(); } });
-    });
-    $('#discover-create-alert').addEventListener('click', () => showNotice('Job alert preferences will be connected to your account in a follow-up integration step.'));
-    $('#discover-view-saved').addEventListener('click', event => { event.preventDefault(); showNotice('Your saved searches are shown here. Select one to run it.'); });
+    $('#discover-create-alert')?.addEventListener('click', createAlert);
     $('#discover-view-categories').addEventListener('click', event => { event.preventDefault(); $('#discover-more-panel').hidden = false; $('#discover-more-toggle').setAttribute('aria-expanded','true'); });
     syncCategoryCounts(); render();
   });

@@ -299,7 +299,7 @@
             </div>
             <div class="nx-field sm:col-span-2">
               <label class="inline-flex items-start gap-2 text-sm text-cream/80 cursor-pointer">
-                <input type="checkbox" name="visible_to_employers" {% if values.get('visible_to_employers', True) %}checked{% endif %} class="mt-1">
+                <input type="checkbox" name="visible_to_employers" {% if values.visible_to_employers %}checked{% endif %} class="mt-1">
                 <span><b class="text-white">Let employers find me</b> — show my headline, skills and location in employer candidate search (your email and phone stay private).</span>
               </label>
             </div>
@@ -386,10 +386,10 @@
         if (res.ok) {
           window.location.href = res.redirect || '/';
         } else {
-          alert(res.error || 'Failed to delete account.');
+          showToast(res.error || 'Your account could not be deleted. Please try again.', { icon: 'alert-circle' });
         }
       } catch (err) {
-        alert('Network error while deleting account.');
+        showToast('No connection. Please try again.', { icon: 'alert-circle' });
       } finally {
         confirmSeekerDeleteBtn.disabled = false;
         confirmSeekerDeleteBtn.textContent = 'Yes, Delete Account';

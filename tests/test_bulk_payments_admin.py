@@ -73,7 +73,7 @@ class PricingTests(unittest.TestCase):
 
 class BulkFulfilmentTests(unittest.TestCase):
     def setUp(self):
-        mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x", "STRIPE_CURRENCY": "usd"}).start()
+        mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x"}).start()
         self.claim = mock.patch.object(payments, "_claim", return_value=True).start()
         self.publish = mock.patch.object(payments, "_publish_job", return_value=True).start()
         self.order = mock.patch.object(payments.job_store, "record_order").start()
@@ -87,7 +87,7 @@ class BulkFulfilmentTests(unittest.TestCase):
         self.assertEqual(self.order.call_count, 3)
         self.assertEqual(float(self.claim.call_args[0][2]), 87.0)
 
-    def test_job_posts_are_always_aud_even_if_premium_currency_differs(self):
+    def test_job_posts_are_always_aud(self):
         self.assertFalse(payments.fulfill(cs(currency="usd"))[0])
 
     def test_amount_must_match_job_count(self):

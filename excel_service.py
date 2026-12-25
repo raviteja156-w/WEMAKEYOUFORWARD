@@ -25,6 +25,9 @@ from openpyxl.utils import get_column_letter
 import data
 
 MAX_FILE_BYTES = 5 * 1024 * 1024
+MAX_UNPACKED_BYTES = 40 * 1024 * 1024
+MAX_COLUMNS = 60
+MAX_FIELD_CHARS = 8000
 ALLOWED_EXTENSIONS = (".xlsx", ".csv", ".docx", ".pdf", ".txt")
 
 # (label shown to employers, key, required, example, help / allowed values)
@@ -71,7 +74,7 @@ ALIASES = {
 
 # ------------------------------------------------------------------ helpers --
 def _norm(text):
-    text = re.sub(r"\(.*?\)", " ", str(text or "").lower())
+    text = re.sub(r"\([^()]*\)", " ", str(text or "")[:200].lower())       # labels are short; long text is not one
     text = text.replace("*", " ")
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
@@ -123,7 +126,7 @@ def _money(val):
         if not match:
             return None
         number = float(match.group(1)) * (1000 if match.group(2) else 1)
-    if number < 0 or number > 10_000_000:
+    if not 0 <= number <= 10_000_000:           # also refuses NaN
         return None
     return int(round(number))
 
@@ -134,7 +137,8 @@ def _split_items(val):
     if isinstance(val, (list, tuple)):
         items = [_clean_str(v) for v in val]
     else:
-        items = re.split(r"[,;\n•]+|\s+-\s+", str(val))
+        text = str(val)             # a list written one item per line may contain commas inside an item
+        items = re.split(r"[;\n•]+" if re.search(r"[;\n•]", text.strip()) else r",+|\s+-\s+", text)
     return [re.sub(r"^[\-\*•\s]+", "", i).strip()[:200] for i in items if i and str(i).strip(" -*•")]
 
 
@@ -166,7 +170,7 @@ def _closing(val):
     """Returns (iso_date_or_None, error_or_None)."""
     today = date.today()
     if val is None or (isinstance(val, str) and not val.strip()):
-        return (today + timedelta(days=30)).isoformat(), None
+        return None, None                   # no date chosen: the job runs its full time from the day it is paid
     if isinstance(val, datetime):
         d = val.date()
     elif isinstance(val, date):
@@ -237,7 +241,7 @@ def normalize_job(item):
         "experience": experience or _clean_str(raw_exp, 40),
         "salary_min": s_min if s_min is not None else "",
         "salary_max": s_max if s_max is not None else "",
-        "closing_date": closing or _clean_str(item.get("closing_date"), 20),
+        "closing_date": closing or _clean_str(item.get("closing_date"), 20) or None,
         "skills": skills or ([industry] if industry else []),
         "responsibilities": _split_items(item.get("responsibilities"))[:10],
         "requirements": _split_items(item.get("requirements"))[:10],
@@ -304,12 +308,18 @@ def _rows_to_jobs(rows, ref_label="Row"):
 
 def parse_job_excel(file_stream, max_jobs=None) -> dict:
     try:
+        with zipfile.ZipFile(file_stream) as zf:                # zip-bomb guard: a small file can unpack to gigabytes
+            if sum(i.file_size for i in zf.infolist()) > MAX_UNPACKED_BYTES:
+                return _fail("This Excel file is too large.")
+        file_stream.seek(0)
         wb = openpyxl.load_workbook(file_stream, data_only=True, read_only=True)
     except Exception:
         return _fail("This Excel file could not be read. Save it as .xlsx (Excel Workbook) and try again.")
     try:
         ws = wb["Jobs"] if "Jobs" in wb.sheetnames else wb.worksheets[0]
-        rows = [r for _, r in zip(range(2000), ws.iter_rows(values_only=True))]
+        rows = [r for _, r in zip(range(2000), ws.iter_rows(values_only=True, max_col=MAX_COLUMNS))]
+    except Exception:
+        return _fail("This Excel file could not be read. Save it as .xlsx (Excel Workbook) and try again.")
     finally:
         wb.close()
     if len(rows) < 2:
@@ -326,7 +336,10 @@ def parse_job_csv(raw_bytes, max_jobs=None) -> dict:
         dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
     except csv.Error:
         dialect = csv.excel
-    rows = list(csv.reader(io.StringIO(text), dialect))[:2000]
+    try:
+        rows = [r[:MAX_COLUMNS] for _, r in zip(range(2000), csv.reader(io.StringIO(text), dialect))]
+    except csv.Error:
+        return _fail("This CSV file could not be read. Save it again as CSV and try once more.")
     if len(rows) < 2:
         return _fail("The CSV file is empty or has no job rows under the header.")
     result = _rows_to_jobs(rows)
@@ -358,11 +371,11 @@ def parse_key_value_text(text, max_jobs=None, source="text") -> dict:
             if key == "title" and current.get("title"):
                 flush()                                   # a new "Job Title:" starts the next job
                 current = {}
-            current[key] = match.group(2).strip()
+            current[key] = match.group(2).strip()[:MAX_FIELD_CHARS]
             last_key = key
-        elif line.strip() and last_key:
+        elif line.strip() and last_key and len(current.get(last_key, "")) < MAX_FIELD_CHARS:
             joiner = "\n" if last_key in ("responsibilities", "requirements", "benefits", "skills") else " "
-            current[last_key] = (current.get(last_key, "") + joiner + line.strip()).strip()
+            current[last_key] = (current.get(last_key, "") + joiner + line.strip()[:MAX_FIELD_CHARS]).strip()
     flush()
     if not jobs:
         return _fail("No jobs found. Write each job as 'Field name: value' lines, starting with 'Job Title:'.")
@@ -404,6 +417,8 @@ def parse_job_docx(raw_bytes, max_jobs=None) -> dict:
             if info.file_size > 20 * 1024 * 1024:            # zip-bomb guard
                 return _fail("This Word document is too large.")
             xml = zf.read(info)
+        if b"<!DOCTYPE" in xml[:2048] or b"<!ENTITY" in xml:     # Word never writes these (entity-expansion attack)
+            return _fail("This file is not a real Word document.")
         root = ET.fromstring(xml)                            # nosec B314 - external entities are not resolved
     except Exception:
         return _fail("This Word file could not be read. Save it as .docx and try again.")

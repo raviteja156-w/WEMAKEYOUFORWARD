@@ -76,11 +76,14 @@
 
     const labelMap = { approve: 'Approved', reject: 'Rejected', review: 'Review', suspend: 'Suspended' };
     const newStatus = labelMap[action];
+    let problem = '';
     try {
-      await fetch(`/api/admin/jobs/${jobId}/moderate`, {
+      const resp = await fetch(`/api/admin/jobs/${jobId}/moderate`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
       });
-    } catch (e) {}
+      if (!resp.ok) problem = (await resp.json().catch(() => ({}))).error || 'The job could not be changed.';
+    } catch (e) { problem = 'Network error. Please try again.'; }
+    if (problem) { showToast(problem, { icon: 'alert-circle' }); return; }
     const row = document.querySelector(`[data-job-row="${jobId}"]`);
     const rowMobile = document.querySelector(`[data-job-row-mobile="${jobId}"]`);
     if (row) row.dataset.status = newStatus;

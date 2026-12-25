@@ -31,7 +31,7 @@ Pickers: Country -> State/Province -> District/County -> City/Area (level names 
 2. **Supabase -> SQL Editor:** run `supabase/migration_005_stripe_and_settings.sql` once (creates `payments` + `app_settings`).
 3. **.env** (see `.env.example`):
    - `STRIPE_SECRET_KEY` (sk_test_... first, sk_live_... later), `STRIPE_WEBHOOK_SECRET` (whsec_...)
-   - optional: `STRIPE_CURRENCY` (default aud), `SEEKER_PREMIUM_PRICE` (default 19), `PUBLIC_BASE_URL`
+   - optional: `PUBLIC_BASE_URL`
    - Without `STRIPE_SECRET_KEY` the app stays in demo mode (no payment taken).
 4. **Stripe Dashboard -> Developers -> Webhooks -> Add endpoint:** `https://<your-domain>/stripe/webhook`,
    events `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
@@ -40,7 +40,7 @@ Pickers: Country -> State/Province -> District/County -> City/Area (level names 
 ## How payments are secured
 - Hosted Stripe Checkout: card details never reach JOBFLEX. Fake card fields removed from the UI.
 - Prices come only from the server; the browser sends a package id, never an amount.
-- A job goes live / Premium is unlocked only after the server confirms the payment with Stripe
+- A job goes live only after the server confirms the payment with Stripe
   (signed webhook and/or server-side session lookup), checking paid status, amount, currency and owner.
 - Each Stripe session is fulfilled once (UNIQUE `payments.stripe_session_id`).
 - `/api/checkout` (free demo publish) is refused with 402 once Stripe is configured.
@@ -65,13 +65,17 @@ Pickers: Country -> State/Province -> District/County -> City/Area (level names 
 shortcuts and sample jobs **switch off there**. To keep them on a demo server, set `JOBFLEX_DEMO_MODE=1`.
 Leave it empty (or `0`) on the live site. No database migration and no new packages are needed.
 
+## Job seekers use JOBFLEX for free
+- Seeker Premium is removed: no plans, upgrade page, locked matches or seeker payments. Everyone sees all their matches.
+- No migration is needed. The database keeps the unused `seekers.plan` column.
+- `STRIPE_CURRENCY`, `SEEKER_PREMIUM_PRICE` and `JOBFLEX_DEMO_UPGRADE` are no longer used.
+
 ## Launch readiness (behaviour changes)
 - **One demo switch, `JOBFLEX_DEMO_MODE`:** `1` = on, `0` = off, empty = on locally and off in production.
-  It controls skip login, the role switcher, demo accounts, sample jobs and the default for the free Premium switch
-  (`JOBFLEX_DEMO_UPGRADE` still overrides that last one). When off, the shortcut URLs answer 404 and their buttons are hidden.
+  It controls skip login, the role switcher, demo accounts and sample jobs. When off, the shortcut URLs answer 404 and their buttons are hidden.
 - **No fake data in production:** if the database is unavailable, pages show empty lists / zeros instead of sample data.
 - **Real revenue chart:** the admin chart used fixed mock numbers. It now shows job-posting revenue for the last 6 months,
-  only to admins with `payments.view`. Seeker Premium payments are not included (same as the revenue card).
+  only to admins with `payments.view`.
 - **`/healthz`:** a light health check that does not touch the database. `render.yaml` now uses it instead of `/`.
 
 ## Clean-up (no intended behaviour change)
@@ -118,3 +122,25 @@ Leave it empty (or `0`) on the live site. No database migration and no new packa
 ## Tests
 `pip install -r requirements-dev.txt` and `python -m pytest tests`. They need no keys: the database is an offline copy, so
 one manual test against a real Supabase test project is still needed before launch.
+
+# Update 5 - Finished features (24 December 2026)
+
+## You must do this once
+1. Supabase -> SQL Editor: run `supabase/migration_008_messages_alerts.sql`. It only adds things. Run it BEFORE you
+   publish the new code; until then messages, notifications, job alerts and interview times are not available.
+2. Set the `SMTP_*` settings and `PUBLIC_BASE_URL` (docs/ENVIRONMENT.md), otherwise no emails are sent.
+
+## New
+- Bell, Messages (employer <-> applicant), Billing with an invoice for every job, Account settings, Career Resources.
+- Job alerts: saved searches with instant / daily / weekly emails, and a stop link in every email.
+- Applicant board: Offer and Not selected, interview date + details, feedback. The applicant is told about each change.
+- Jobs end after 30 days and can be renewed. Job seekers can report a job; reports appear in the admin dashboard.
+- Interview Practice remembers quiz answers and can put weak topics first.
+
+## Changed
+- Job seekers can no longer change the status of their own application; only the employer can. They can withdraw it.
+- Employers find a job seeker only if that person saved the "visible to employers" choice in Preferences.
+- A company name that another employer already uses is refused.
+- An admin can manage only administrators who have no more permissions than they have. Only a Super Admin sees
+  new sign-in links on the screen.
+- The resume check no longer invents a score or work history.

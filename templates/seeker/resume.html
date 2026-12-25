@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% from "seeker/_macros.html" import page_head with context %}
 {% from "auth/_macros.html" import field_error with context %}
-{% block title %}Resume Studio & ATS Optimizer — JOBFLEX{% endblock %}
+{% block title %}Resume Studio — JOBFLEX{% endblock %}
 
 {% block content %}
 <div class="max-w-6xl mx-auto px-4 md:px-8 py-8 md:py-10 space-y-8">
-  {{ page_head('file-text', 'Resume Studio & ATS Optimizer', 'Upload your resume to get an instant ATS compatibility audit, weightage boosters, and a 92%+ ATS-optimized resume powered by Groq AI.', 'icon-badge-amber') }}
+  {{ page_head('file-text', 'Resume Studio', 'Get honest feedback on your resume, improve the wording, and build a clean version for employers.', 'icon-badge-amber') }}
 
   <!-- ================= AI RESUME STUDIO (UPLOAD & ATS ANALYSIS) ================= -->
   <section class="nx-glass p-6 md:p-8 rounded-3xl border border-cyan-400/30 relative overflow-hidden" style="background: radial-gradient(circle at 10% 10%, rgba(37,99,235,0.18) 0%, rgba(10,18,54,0.92) 100%)">
@@ -13,11 +13,11 @@
       <div>
         <div class="flex items-center gap-2.5">
           <span class="w-9 h-9 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white flex items-center justify-center font-bold text-lg shadow-lg shadow-cyan-500/30">⚡</span>
-          <h2 class="font-display text-xl md:text-2xl font-bold text-white">AI Resume Studio & ATS Analyzer</h2>
+          <h2 class="font-display text-xl md:text-2xl font-bold text-white">AI resume review</h2>
         </div>
-        <p class="text-xs md:text-sm text-cream/70 mt-1">Upload a PDF/Word resume or paste your text to audit your ATS score and unlock a 92%+ professional rewrite.</p>
+        <p class="text-xs md:text-sm text-cream/70 mt-1">Upload a PDF or Word resume, or paste the text. We never add jobs, skills or numbers you did not write.</p>
       </div>
-      <span class="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-cyan-400/20 text-cyan-200 border border-cyan-400/40">Powered by Groq Cloud</span>
+      <span class="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-cyan-400/20 text-cyan-200 border border-cyan-400/40">AI estimate</span>
     </div>
 
     <!-- Upload and Input Form -->
@@ -26,7 +26,7 @@
       <div class="space-y-4">
         <div>
           <label class="block text-xs font-semibold uppercase tracking-wider text-cream/80 mb-1.5">Target Job Role</label>
-          <input type="text" id="target-role" class="w-full bg-[#060D24] border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-cream/35 outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 transition-all" placeholder="e.g. Senior Full-Stack Engineer, Data Analyst" value="{{ profile.headline or 'Software Engineer' }}">
+          <input type="text" id="target-role" class="w-full bg-[#060D24] border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-cream/35 outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 transition-all" placeholder="e.g. Registered Nurse, Data Analyst" value="{{ profile.headline or '' }}">
         </div>
 
         <div>
@@ -50,15 +50,15 @@
         </div>
 
         <button type="button" id="btn-analyze" class="btn nx-btn-glow w-full py-3.5 font-bold text-sm flex items-center justify-center gap-2">
-          <span>🚀 Run Groq AI ATS Analysis</span>
+          <span>Review my resume</span>
         </button>
       </div>
 
       <!-- Live ATS Results Dashboard -->
       <div id="ats-report-box" class="bg-[#060D24]/80 border border-white/10 rounded-2xl p-5 md:p-6 space-y-5">
         <div class="flex items-center justify-between pb-3 border-b border-white/10">
-          <h3 class="font-display font-bold text-white text-base">ATS Compatibility Scorecard</h3>
-          <span id="score-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/10 text-cream/70">Awaiting Upload</span>
+          <h3 class="font-display font-bold text-white text-base">Resume check</h3>
+          <span id="score-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/10 text-cream/70">Not checked yet</span>
         </div>
 
         <!-- Score Ring & Potential -->
@@ -70,19 +70,19 @@
             </svg>
             <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
               <span id="score-number" class="text-2xl font-extrabold text-white">--</span>
-              <span class="text-[9px] uppercase tracking-wider text-cream/50">ATS Score</span>
+              <span class="text-[9px] uppercase tracking-wider text-cream/50">Estimate</span>
             </div>
           </div>
           <div>
             <p id="match-level-text" class="font-display font-bold text-cyan-300 text-base">Ready to analyze</p>
-            <p id="summary-review-text" class="text-xs text-cream/70 mt-1 leading-relaxed">Upload your resume to check keyword coverage, quantified metrics, and ATS parsing readiness.</p>
+            <p id="summary-review-text" class="text-xs text-cream/70 mt-1 leading-relaxed">Your score is our estimate of how well applicant tracking software (ATS) can read your resume. Employers do not see it.</p>
           </div>
         </div>
 
         <!-- Points to increase weightage -->
         <div id="weightage-section" class="space-y-2 hidden">
           <p class="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-            <span>💡</span> Points to Increase Resume Weightage
+            <span>💡</span> What to improve
           </p>
           <ul id="weightage-list" class="space-y-1.5 text-xs text-cream/80"></ul>
         </div>
@@ -90,36 +90,40 @@
         <!-- Missing Keywords -->
         <div id="keywords-section" class="space-y-2 hidden">
           <p class="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
-            <span>🔑</span> Recommended In-Demand Keywords
+            <span>🔑</span> Often asked for. Add them only if they are true for you
           </p>
           <div id="keywords-list" class="flex flex-wrap gap-1.5"></div>
         </div>
 
-        <!-- Action: Generate 92%+ ATS Resume -->
+        <!-- Action: rewrite the resume -->
         <div class="pt-2">
           <button type="button" id="btn-optimize" class="w-full py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider text-white bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 shadow-lg shadow-teal-500/20 transition-all flex items-center justify-center gap-2">
-            <span>✨ Generate 92%+ ATS Professional Resume</span>
+            <span>✨ Improve the wording of my resume</span>
           </button>
         </div>
       </div>
     </div>
 
-    <!-- 92%+ ATS Optimized Output Panel (Revealed on generation) -->
+    <!-- Rewritten resume (shown when it is ready) -->
     <div id="optimized-resume-panel" class="hidden mt-8 pt-8 border-t border-white/10 space-y-5">
       <div class="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <div class="flex items-center gap-2">
-            <span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold uppercase bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">Verified 94% ATS Score</span>
-            <h3 class="font-display text-lg font-bold text-white">AI-Optimized Professional Resume</h3>
+            <h3 class="font-display text-lg font-bold text-white">Your resume, reworded</h3>
           </div>
-          <p class="text-xs text-cream/70 mt-1">Structured with standard single-column ATS headers, Google XYZ quantified bullets, and high-frequency target keywords.</p>
+          <p class="text-xs text-cream/70 mt-1">Written by AI from your own text. Read every line before you use it and correct anything that is not right.</p>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
-          <button type="button" id="btn-apply-profile" class="btn btn-sm btn-accent text-xs font-bold">💾 Apply to My Profile & Resume</button>
-          <button type="button" id="btn-copy-md" class="px-3 py-2 rounded-xl border border-white/10 text-xs font-bold text-white hover:bg-white/5 transition-colors">📋 Copy Markdown</button>
+          <button type="button" id="btn-apply-profile" class="btn btn-sm btn-accent text-xs font-bold">Use this summary and skills</button>
+          <button type="button" id="btn-copy-md" class="px-3 py-2 rounded-xl border border-white/10 text-xs font-bold text-white hover:bg-white/5 transition-colors">Copy text</button>
         </div>
       </div>
 
+      <p id="check-numbers" class="text-xs text-amber-300" role="alert" hidden></p>
+      <div id="suggestions-section" hidden>
+        <p class="text-xs font-bold text-white">Could you add this yourself?</p>
+        <ul id="suggestions-list" class="mt-1.5 space-y-1 text-xs text-cream/80 list-disc pl-4"></ul>
+      </div>
       <div class="bg-[#060D24] border border-emerald-500/30 rounded-2xl p-5 md:p-6 font-mono text-xs text-emerald-100 max-h-96 overflow-y-auto whitespace-pre-wrap leading-relaxed shadow-inner" id="optimized-text-display">
       </div>
     </div>
@@ -297,22 +301,31 @@
     }
   });
 
-  // Groq ATS Analyzer API Call
+  const say = (message, icon) => showToast(message, { icon: icon || 'alert-circle' });
+  const post = async (url, options) => {
+    try {
+      const res = await fetch(url, { method: 'POST', ...options });
+      return await res.json();
+    } catch (err) {
+      return { ok: false, error: 'Network error. Please try again.' };
+    }
+  };
+
+  // Review
   const btnAnalyze = document.getElementById('btn-analyze');
   let lastAnalyzedText = "";
-  let lastReport = null;
 
   btnAnalyze.addEventListener('click', async () => {
     const targetRole = document.getElementById('target-role').value.trim();
     const resumeText = document.getElementById('resume-paste').value.trim();
 
     if (!selectedFile && !resumeText) {
-      alert("Please upload a resume file or paste your resume text to analyze.");
+      say('Upload a resume file or paste your resume text first.');
       return;
     }
 
     btnAnalyze.disabled = true;
-    btnAnalyze.innerHTML = `<span>⏳ Analyzing via Groq AI...</span>`;
+    btnAnalyze.innerHTML = `<span>Reviewing...</span>`;
 
     const formData = new FormData();
     formData.append('target_role', targetRole);
@@ -323,156 +336,87 @@
       formData.append('resume_text', resumeText);
     }
 
-    try {
-      const res = await fetch('/api/seeker/resume/analyze', {
-        method: 'POST',
-        body: formData
-      });
-      const data = await res.json();
-      if (!data.ok) {
-        alert(data.error || "Analysis failed.");
-        return;
-      }
+    const data = await post('/api/seeker/resume/analyze', { body: formData });
+    btnAnalyze.disabled = false;
+    btnAnalyze.innerHTML = '<span>Review my resume</span>';
+    if (!data.ok) { say(data.error || 'The review failed. Please try again.'); return; }
 
-      lastReport = data.report;
-      lastAnalyzedText = data.resume_text;
+    const report = data.report;
+    const score = Number(report.ats_score) || 0;
+    lastAnalyzedText = data.resume_text;
+    document.getElementById('score-number').textContent = score;
+    document.getElementById('score-badge').textContent = report.source === 'ai' ? 'AI review' : 'Basic check';
+    document.getElementById('match-level-text').textContent = `${report.match_level} (${score}/100, estimate)`;
+    document.getElementById('summary-review-text').textContent = report.summary_review || '';
+    const circle = document.getElementById('score-circle');
+    circle.style.strokeDashoffset = 251.2 * (1 - score / 100);
+    circle.style.stroke = score >= 80 ? '#10b981' : (score >= 60 ? '#f59e0b' : '#ef4444');
 
-      // Update ATS Score Card
-      const score = data.report.ats_score || 70;
-      document.getElementById('score-number').textContent = score;
-      document.getElementById('score-badge').textContent = data.report.match_level || 'Evaluated';
-      document.getElementById('score-badge').className = `px-2.5 py-0.5 rounded-full text-xs font-bold ${score >= 80 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : (score >= 65 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-rose-500/20 text-rose-300 border border-rose-500/40')}`;
-      document.getElementById('match-level-text').textContent = `${data.report.match_level} (${score}/100)`;
-      document.getElementById('summary-review-text').textContent = data.report.summary_review || "";
-
-      // Animate score circle
-      const circumference = 251.2;
-      const offset = circumference - (circumference * score / 100);
-      document.getElementById('score-circle').style.strokeDashoffset = offset;
-      document.getElementById('score-circle').style.stroke = score >= 80 ? '#10b981' : (score >= 65 ? '#f59e0b' : '#ef4444');
-
-      // Points to increase weightage
-      const weightageSec = document.getElementById('weightage-section');
-      const weightageList = document.getElementById('weightage-list');
-      weightageList.innerHTML = '';
-      (data.report.points_to_increase_weightage || []).forEach((pt) => {
-        const li = document.createElement('li');
-        li.className = 'flex items-start gap-2 bg-white/5 p-2 rounded-lg';
-        li.innerHTML = `<span class="text-amber-400 font-bold shrink-0">▸</span><span>${esc(pt)}</span>`;
-        weightageList.appendChild(li);
-      });
-      weightageSec.classList.remove('hidden');
-
-      // Missing keywords
-      const keywordsSec = document.getElementById('keywords-section');
-      const keywordsList = document.getElementById('keywords-list');
-      keywordsList.innerHTML = '';
-      (data.report.missing_keywords || []).forEach((kw) => {
-        const span = document.createElement('span');
-        span.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold bg-cyan-950/70 border border-cyan-400/30 text-cyan-200';
-        span.textContent = `+ ${kw}`;
-        keywordsList.appendChild(span);
-      });
-      keywordsSec.classList.remove('hidden');
-
-    } catch (err) {
-      alert("Network error while connecting to Groq AI service.");
-    } finally {
-      btnAnalyze.disabled = false;
-      btnAnalyze.innerHTML = `<span>🚀 Run Groq AI ATS Analysis</span>`;
-    }
+    const points = report.points_to_increase_weightage || [];
+    document.getElementById('weightage-list').innerHTML = points.map((pt) =>
+      `<li class="flex items-start gap-2 bg-white/5 p-2 rounded-lg"><span class="text-amber-400 font-bold shrink-0">▸</span><span>${esc(pt)}</span></li>`).join('');
+    document.getElementById('weightage-section').classList.toggle('hidden', !points.length);
+    const words = report.missing_keywords || [];
+    document.getElementById('keywords-list').innerHTML = words.map((kw) =>
+      `<span class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-cyan-950/70 border border-cyan-400/30 text-cyan-200">${esc(kw)}</span>`).join('');
+    document.getElementById('keywords-section').classList.toggle('hidden', !words.length);
   });
 
-  // Groq 92%+ ATS Optimizer API Call
+  // Rewrite
   const btnOptimize = document.getElementById('btn-optimize');
-  let lastOptimizedData = null;
-
+  let improved = null;
   btnOptimize.addEventListener('click', async () => {
-    const targetRole = document.getElementById('target-role').value.trim();
     const resumeText = lastAnalyzedText || document.getElementById('resume-paste').value.trim();
-
-    if (!resumeText) {
-      alert("Please upload or paste resume text first.");
-      return;
-    }
-
+    if (!resumeText) { say(selectedFile ? 'Review your file first, then improve it.' : 'Upload or paste your resume first.'); return; }
+    const label = btnOptimize.innerHTML;
     btnOptimize.disabled = true;
-    btnOptimize.innerHTML = `<span>⏳ Rewriting into 92%+ ATS Resume...</span>`;
-
-    try {
-      const res = await fetch('/api/seeker/resume/optimize-ats', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resume_text: resumeText, target_role: targetRole })
-      });
-      const data = await res.json();
-      if (!data.ok) {
-        alert(data.error || "Optimization failed.");
-        return;
-      }
-
-      lastOptimizedData = data.optimized;
-      const panel = document.getElementById('optimized-resume-panel');
-      const display = document.getElementById('optimized-text-display');
-      display.textContent = data.optimized.full_markdown_text;
-      panel.classList.remove('hidden');
-      panel.scrollIntoView({ behavior: 'smooth' });
-
-    } catch (err) {
-      alert("Error generating 92% ATS resume.");
-    } finally {
-      btnOptimize.disabled = false;
-      btnOptimize.innerHTML = `<span>✨ Generate 92%+ ATS Professional Resume</span>`;
-    }
+    btnOptimize.textContent = 'Rewriting...';
+    const data = await post('/api/seeker/resume/optimize-ats', {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resume_text: resumeText, target_role: document.getElementById('target-role').value.trim() }),
+    });
+    btnOptimize.disabled = false;
+    btnOptimize.innerHTML = label;
+    if (!data.ok) { say(data.error || 'The rewrite failed. Please try again.'); return; }
+    improved = data.optimized;
+    document.getElementById('optimized-text-display').textContent = improved.full_markdown_text;
+    const numbers = document.getElementById('check-numbers');
+    numbers.hidden = !improved.check_numbers.length;
+    numbers.textContent = `Check these numbers. They are not in your original text: ${improved.check_numbers.join(', ')}`;
+    document.getElementById('suggestions-section').hidden = !improved.suggestions.length;
+    document.getElementById('suggestions-list').innerHTML = improved.suggestions.map((s) => `<li>${esc(s)}</li>`).join('');
+    const panel = document.getElementById('optimized-resume-panel');
+    panel.classList.remove('hidden');
+    panel.scrollIntoView({ behavior: 'smooth' });
   });
 
-  // Apply to Profile & Resume Preview
+  // Save the new summary and skills
   const btnApply = document.getElementById('btn-apply-profile');
   btnApply.addEventListener('click', async () => {
-    if (!lastOptimizedData) return;
+    if (!improved) return;
     btnApply.disabled = true;
-    btnApply.textContent = 'Saving...';
-
-    const flatSkills = [];
-    (lastOptimizedData.skills_categories || []).forEach(cat => {
-      (cat.skills || '').split(',').forEach(s => {
-        if (s.trim()) flatSkills.push(s.trim());
-      });
+    const data = await post('/api/seeker/resume/apply-to-profile', {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ summary: improved.professional_summary, skills: improved.skills }),
     });
-
-    try {
-      const res = await fetch('/api/seeker/resume/apply-to-profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          summary: lastOptimizedData.professional_summary,
-          headline: lastOptimizedData.target_role,
-          skills: flatSkills
-        })
-      });
-      const data = await res.json();
-      if (data.ok) {
-        summaryInput.value = lastOptimizedData.professional_summary;
-        summaryOut.textContent = lastOptimizedData.professional_summary;
-        document.getElementById('r-headline').textContent = lastOptimizedData.target_role;
-        const skillsContainer = document.getElementById('r-skills');
-        skillsContainer.innerHTML = flatSkills.map(s => `<span class="r-chip">${esc(s)}</span>`).join(' ');
-        alert("Success! Your 92%+ ATS resume summary and skills have been applied to your JOBFLEX profile and preview!");
-      }
-    } catch (err) {
-      alert("Failed to apply to profile.");
-    } finally {
-      btnApply.disabled = false;
-      btnApply.textContent = '💾 Apply to My Profile & Resume';
+    btnApply.disabled = false;
+    if (!data.ok) { say(data.error || 'Could not save. Please try again.'); return; }
+    if (improved.professional_summary) {
+      summaryInput.value = improved.professional_summary;
+      summaryInput.dispatchEvent(new Event('input'));
     }
+    document.getElementById('r-skills').innerHTML = data.skills.map((s) => `<span class="r-chip">${esc(s)}</span>`).join(' ');
+    say('Saved to your resume and profile.', 'check-circle-2');
   });
 
-  // Copy Markdown
-  document.getElementById('btn-copy-md').addEventListener('click', () => {
-    if (!lastOptimizedData) return;
-    navigator.clipboard.writeText(lastOptimizedData.full_markdown_text);
-    alert("Copied 92%+ ATS resume markdown to clipboard!");
+  document.getElementById('btn-copy-md').addEventListener('click', async () => {
+    if (!improved) return;
+    try {
+      await navigator.clipboard.writeText(improved.full_markdown_text);
+      say('Copied.', 'check-circle-2');
+    } catch (err) { say('Copying is blocked by your browser. Select the text and copy it.'); }
   });
+
   // Saved CV file
   (function () {
     const input = document.getElementById('cv-file');
@@ -512,20 +456,9 @@
   if (btnReset) {
     btnReset.addEventListener('click', async () => {
       if (!confirm("Are you sure you want to delete your saved CV file and reset your summary?")) return;
-      try {
-        const resp = await fetch('/api/seeker/resume/reset', { method: 'POST' });
-        const res = await resp.json();
-        if (res.ok) {
-          selectedFile = null;
-          fileInput.value = '';
-          fileNameLabel.textContent = 'Click or drag & drop your resume file';
-          document.getElementById('resume-paste').value = '';
-          alert("Resume file and summary cleared.");
-          location.reload();
-        }
-      } catch (err) {
-        alert("Network error while resetting resume.");
-      }
+      const data = await post('/api/seeker/resume/reset');
+      if (data.ok) location.reload();
+      else say(data.error || 'Could not clear your resume. Please try again.');
     });
   }
 </script>
