@@ -91,7 +91,7 @@ def rank_jobs(jobs, profile, resume=None, exclude_ids=()):
     """All live jobs at or above MATCH_THRESHOLD, best first."""
     ranked = []
     for job in jobs:
-        if job["status"] != "Approved" or job["id"] in exclude_ids:
+        if job["status"] != "Approved" or job.get("ended") or job["id"] in exclude_ids:
             continue
         score, matched = score_job(job, profile, resume)
         if score >= MATCH_THRESHOLD:

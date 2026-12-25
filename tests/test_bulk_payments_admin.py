@@ -12,6 +12,7 @@ os.environ.setdefault("DATA_ENCRYPTION_KEY", "unit-test-encryption-key-012345678
 import data
 import excel_service as es
 import payments
+import price_plans
 import admin_auth
 
 
@@ -53,7 +54,7 @@ class PricingTests(unittest.TestCase):
     def test_flat_price_is_29_aud(self):
         self.assertEqual(data.JOB_POST_PRICE, 29)
         self.assertEqual(data.JOB_POST_CURRENCY, "AUD")
-        self.assertEqual([p["id"] for p in data.PACKAGES], ["standard"])
+        self.assertEqual([p["id"] for p in price_plans.plans("employer")], ["standard"])
         self.assertEqual(payments.JOB_CURRENCY, "aud")
 
     def test_bulk_total_is_count_times_price(self):
@@ -74,7 +75,7 @@ class PricingTests(unittest.TestCase):
 class BulkFulfilmentTests(unittest.TestCase):
     def setUp(self):
         mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x"}).start()
-        self.claim = mock.patch.object(payments, "_claim", return_value=True).start()
+        self.claim = mock.patch.object(payments, "_claim", return_value=("processing:1", None)).start()
         self.publish = mock.patch.object(payments, "_publish_job", return_value=True).start()
         self.order = mock.patch.object(payments.job_store, "record_order").start()
 

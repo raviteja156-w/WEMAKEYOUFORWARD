@@ -44,7 +44,7 @@ SMTP under Supabase -> Authentication -> Emails.
 | `WEB_CONCURRENCY` | `2` per CPU + 1 at most; `2` on a 1-CPU plan (default 4) | Recommended |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `true` (Azure installs `requirements.txt`) | **Yes on Azure** |
 | `JOBFLEX_DEMO_MODE` | empty. Never `1` on the live site | - |
-| `JOB_POST_PRICE` | default `29` (AUD) | Optional |
+| `JOB_POST_PRICE` | default `29` (AUD). Counts only until the price is saved on the admin Prices page ([ADMIN_CONTROL.md](ADMIN_CONTROL.md)) | Optional |
 | `LOCATION_SCOPE` | `AU` or `WORLD`; an admin can change it later | Optional |
 | `ADMIN_ALLOWED_IPS` | only these addresses can open the admin pages | Optional |
 | `AUTH_RATE_LIMIT_PER_MINUTE`, `JOBS_CACHE_SECONDS`, `STATIC_MAX_AGE` | defaults `20`, `10`, `3600` | Optional |
@@ -62,8 +62,9 @@ No secrets. `AZURE_DEPLOY_ENABLED` (`true` switches deployment on), `AZURE_WEBAP
 
 ## One-time settings inside Supabase
 
-1. SQL Editor: run `supabase/migration_007_storage_and_shared_state.sql`, then `supabase/migration_008_messages_alerts.sql`.
-   Without 008 the site still works, but messages, notifications, job alerts and interview times are not available.
+1. SQL Editor: run `supabase/migration_007_storage_and_shared_state.sql`, then `supabase/migration_008_messages_alerts.sql`,
+   then `supabase/migration_008_admin_control.sql`. The site starts without the 008 files, but messages, notifications, job
+   alerts, interview times (messages_alerts), editable prices and full payment details (admin_control) need them.
 2. Authentication -> URL Configuration: Site URL = `PUBLIC_BASE_URL`; Redirect URLs:
    `/seeker/reset`, `/employer/reset`, `/seeker/google/callback`, `/employer/google/callback` on that domain.
 3. Optional, safer against email scanners that open links: Authentication -> Emails -> Reset password, use

@@ -1,7 +1,7 @@
 # JOBFLEX Admin Authentication
 
-Passkeys (WebAuthn / FIDO2) + mandatory authenticator-app TOTP, a one-time Super Admin setup that closes
-permanently, invitation-only administrators, role-based permissions, device management, recovery codes and an
+Passkeys (WebAuthn / FIDO2) + mandatory authenticator-app TOTP, a one-time main admin setup that closes
+permanently, link-only administrators, role-based permissions, device management, recovery codes and an
 audit log.
 
 **Storage: Supabase.** All admin data lives in ONE new, dedicated table, `public.admin_auth_entities`, created by
@@ -43,12 +43,12 @@ Logical tables (the `tbl` column):
 
 | tbl | Contents |
 |---|---|
-| `System` | `init` lock: written once with an atomic insert when the first Super Admin finishes |
+| `System` | `init` lock: written once with an atomic insert when the first main admin finishes |
 | `Admins` | name, email, role, permissions, status, **encrypted** TOTP secret, last TOTP step, scrypt-hashed recovery codes, lockout state, session epoch |
 | `Emails` | unique-email index (atomic insert) |
 | `Credentials` | one row per passkey: public key, sign counter, device type, synced flag, name, timestamps |
 | `Challenges` | single-use WebAuthn challenges and pending 2FA logins (expire in 3–5 min) |
-| `Invites` | SHA-256 of the invitation token, expiry, browser-claim hash |
+| `Invites` | SHA-256 of the link token, expiry (or none), browser-claim hash, 2FA setup deadline |
 | `Sessions` | SHA-256 of the session id, idle/absolute expiry, re-auth time, user-agent hash |
 | `Audit` | admin audit events (partitioned by month) |
 
@@ -80,9 +80,13 @@ There is **no password login**. Both factors are required for every new admin se
 - The server stores a 256-bit random session id. The cookie holds only that id:
   - production: `__Host-jf_admin`, HttpOnly, Secure, SameSite=Strict, browser-session only
   - the database holds only its SHA-256 hash
-- Idle timeout 30 min; absolute lifetime 8 h; the session is bound to the user-agent.
+- **Main admins:** idle timeout 30 min; absolute lifetime 8 h; the cookie ends with the browser.
+- **Guest admins:** signed in for the time they were given (12 h, 24 h, or permanent), counted from the moment they
+  finish 2FA setup. Signing in again never extends it. After that, every request and every new sign-in is refused.
+  A permanent guest is signed out after 7 days without use and then signs in again with both factors.
+- Every session is bound to the user-agent.
 - Logout deletes the server record, so a copied cookie stops working.
-- Deactivation, reset, passkey revocation by the Super Admin, recovery and "sign out everywhere" all bump the
+- Deactivation, reset, passkey revocation by the main admin, recovery and "sign out everywhere" all bump the
   admin's `epoch`, which ends every existing session immediately.
 - **Re-authentication.** Critical actions need a passkey check within the last 5 minutes. The browser prompts for
   it automatically and retries. Critical actions are:
@@ -104,9 +108,9 @@ There is **no password login**. Both factors are required for every new admin se
 | `payments.view` | revenue figures |
 | `settings.manage` | location scope *(re-auth)* |
 | `audit.view` | audit log |
-| `admins.manage` | invite and manage **normal** admins; never Super Admins; can only grant permissions they already hold |
+| `admins.manage` | create access links and manage admins: **main admins only**, it can never be given to a guest |
 
-The Super Admin has everything. Any `/api/admin/*` endpoint that is not listed in `ADMIN_API_RULES` (in `app.py`)
+The main admin has everything. Any `/api/admin/*` endpoint that is not listed in `ADMIN_API_RULES` (in `app.py`)
 is Super-Admin-only by default. That makes a newly added endpoint fail safe.
 
 ---
@@ -124,7 +128,6 @@ is Super-Admin-only by default. That makes a newly added endpoint fail safe.
 | `ADMIN_WEBAUTHN_RP_ID` | prod | `jobflex.com.au`, the registrable domain (no scheme/port) |
 | `ADMIN_WEBAUTHN_ORIGINS` | prod | `https://jobflex.com.au` (comma-separate e.g. `https://www.jobflex.com.au`) |
 | `ADMIN_WEBAUTHN_RP_NAME` | no | `JOBFLEX Admin` |
-| `ADMIN_INVITE_HOURS` | no | `48` (1–168) |
 | `ADMIN_ALLOWED_IPS` | no | comma-separated IP allow-list for the whole admin area |
 | `PUBLIC_BASE_URL` | yes | `https://jobflex.com.au`, used in invitation links |
 | `SESSION_COOKIE_SECURE` | prod | `1` |
@@ -169,7 +172,7 @@ flask --app app admin-status     # must print "Configuration : OK", backend "sup
   - Example: RP ID `jobflex.com.au` works for `https://jobflex.com.au` and `https://admin.jobflex.com.au`.
 - `ADMIN_WEBAUTHN_ORIGINS` must list the **exact** origins the admin pages are served from, scheme included.
 - Passkeys are bound to the RP ID. If you change the domain later, every admin must register a new passkey
-  (Super Admin → Reset enrollment).
+  (main admin → Reset enrollment).
 - Do not use a temporary host name (`*.onrender.com`, `*.azurewebsites.net`) as the RP ID if you plan to move to a
   custom domain.
 
@@ -180,7 +183,7 @@ WebAuthn, TOTP and Google / Microsoft Authenticator are free.
 
 ---
 
-## 5. First-time Super Admin registration (you, once)
+## 5. First-time main admin registration (you, once)
 
 1. Deploy, then confirm with `flask --app app admin-status` that configuration is OK and setup is OPEN.
 2. On **your own device** (laptop with Windows Hello / Touch ID, or your phone), open
@@ -195,24 +198,31 @@ WebAuthn, TOTP and Google / Microsoft Authenticator are free.
    admin table were ever emptied.
 9. Recommended: in *My security*, add a second passkey (e.g. your phone) so losing one device is not an emergency.
 
-## 6. Adding future administrators
+## 6. Second main admin and guest access links
 
-1. Dashboard → **Administrators** → *Add administrator*: name, email, role and permissions. You'll confirm with your
-   passkey.
-2. A single-use invitation link is created, valid `ADMIN_INVITE_HOURS` hours (default 48).
-   - It is emailed if SMTP is configured; otherwise it is shown once for you to send over a trusted channel.
-3. The invitee opens it **on their own device**. The link binds to that browser: opening it elsewhere is refused.
-4. They create **their own passkey** (their fingerprint, face or PIN), enroll **their own authenticator app**,
-   verify a code and save their recovery codes. Their account becomes active.
-5. From *Administrators* you can:
-   - change role and permissions
-   - deactivate and re-activate
-   - revoke individual passkeys
-   - **Reset enrollment**: wipes their passkeys, TOTP and codes and issues a new invitation
-   - send a new invitation link
-   - remove an administrator
+There are at most **two main admins** (`super_admin` in the code). Everyone else is a **guest admin**.
 
-   Every action is audited. The last active Super Admin cannot be deactivated, demoted or removed.
+1. Dashboard → **Administrators** → *Give admin access*: name, email, type, times and (for a guest) permissions.
+   You confirm with your passkey.
+2. Choose the times:
+
+   | Setting | Choices | Default |
+   |---|---|---|
+   | Link expires after | 5 minutes, 1 day, no time limit (guests only) | 5 minutes |
+   | Stay logged in for | 12 hours, 24 hours, until a main admin ends it | 12 hours |
+
+3. The link is shown once, and emailed if SMTP is configured. It works for one browser, once, even without a time
+   limit. The token is after `#`, so it never appears in server logs, and chat link previews cannot use it up.
+4. The person opens it on their own device within the link's time, then has 30 minutes to create their passkey, scan
+   the authenticator QR code and save their recovery codes. Until both factors are set up they have no access.
+5. From *Administrators* a main admin can at any time:
+   - **Expire link now**: also stops a 2FA setup already started from that link
+   - **Log out now**: ends their sessions; they may sign in again while their time lasts
+   - **End access now**: ends their sessions and blocks sign-in
+   - change permissions, restart the access time, reset sign-in, remove a passkey, or delete the person
+
+Every action needs a passkey check from the last 5 minutes and is audited. The other main admin is emailed when a
+link is created. The last active main admin cannot be deactivated or removed.
 
 ## 7. Recovery
 
@@ -220,8 +230,8 @@ WebAuthn, TOTP and Google / Microsoft Authenticator are free.
 |---|---|
 | Lost **authenticator app** | Sign in with passkey → "Use a recovery code" → enroll a new authenticator app |
 | Lost **passkey device** | Login page → "Lost your passkey device?" → email + current TOTP code + a recovery code → register a new passkey (old passkeys are revoked by default) |
-| Lost **both** (normal admin) | A Super Admin uses *Reset enrollment* and sends the new invitation |
-| Lost **both** (only Super Admin), or locked out entirely | **Break-glass** (below) |
+| Lost **both** (normal admin) | A main admin uses *Reset enrollment* and sends the new invitation |
+| Lost **both** (only main admin), or locked out entirely | **Break-glass** (below) |
 
 **Break-glass emergency procedure.**
 - It requires shell access to the server (Render Shell / App Service SSH), protected by your hosting account's MFA.
@@ -298,7 +308,7 @@ $env:JF_TEST_ADMIN_BACKEND = "azure"; python -m pytest tests/test_admin_auth_sys
 1. Run `supabase/migration_006_admin_auth.sql` in the Supabase SQL editor (section 4).
 2. Set the environment variables (section 2) on the host, deploy; `requirements.txt` installs the new packages.
 3. Run `flask --app app admin-status` in the server shell and fix anything listed under PROBLEM.
-4. Complete section 5 (first Super Admin). Then remove `ADMIN_SETUP_TOKEN`.
+4. Complete section 5 (first main admin). Then remove `ADMIN_SETUP_TOKEN`.
 5. Run the real-device checklist above.
 
 ## 10. Optional: Azure Table Storage back end

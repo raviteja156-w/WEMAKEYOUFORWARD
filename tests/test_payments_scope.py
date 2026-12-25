@@ -24,7 +24,7 @@ class FulfilmentTests(unittest.TestCase):
     def setUp(self):
         self.env = mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x"})
         self.env.start()
-        self.claim = mock.patch.object(payments, "_claim", return_value=True).start()
+        self.claim = mock.patch.object(payments, "_claim", return_value=("processing:1", None)).start()
         self.publish = mock.patch.object(payments, "_publish_job", return_value=True).start()
         self.order = mock.patch.object(payments.job_store, "record_order").start()
 

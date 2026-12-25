@@ -1,91 +1,134 @@
 {% extends "admin_auth/_layout.html" %}
 {% block page_title %}Administrators{% endblock %}
 {% block width %}max-w-7xl{% endblock %}
+{% set field = "w-full text-sm border border-grey-line rounded-xl px-3.5 py-2.5 bg-white" %}
+{% macro time_select(name, choices, selected, label, id) -%}
+<div>
+  <label for="{{ id }}" class="block text-xs font-semibold text-navy mb-1">{{ label }}</label>
+  <select id="{{ id }}" name="{{ name }}" class="{{ field }}">
+    {% for key, item in choices.items() %}<option value="{{ key }}" {{ 'selected' if key == selected }}>{{ item[0][0]|upper }}{{ item[0][1:] }}</option>{% endfor %}
+  </select>
+</div>
+{%- endmacro %}
 {% block admin_body %}
 {% include "admin_auth/_nav.html" %}
 <p id="jf-page-msg" class="mb-4" hidden role="status"></p>
 
 <section class="card p-6 mb-8">
-  <h2 class="font-display font-semibold text-lg text-navy mb-1">Add administrator</h2>
-  <p class="text-xs text-ink/55 mb-4">Creates a single-use invitation valid for {{ invite_hours }} hours. The new administrator registers
-    <strong>their own</strong> passkey and authenticator app on <strong>their own</strong> device.</p>
+  <h2 class="font-display font-semibold text-lg text-navy mb-1">Give admin access</h2>
+  <p class="text-sm text-ink/60 mb-4">Creates a link for one person. They must set up their own passkey and authenticator app before they can enter.</p>
   <form id="jf-invite-form" class="grid md:grid-cols-3 gap-4" data-no-submit>
-    <input name="name" required maxlength="80" placeholder="Full name" class="text-sm border border-grey-line rounded-xl px-3.5 py-2.5 bg-white">
-    <input name="email" type="email" required maxlength="254" placeholder="Email" class="text-sm border border-grey-line rounded-xl px-3.5 py-2.5 bg-white">
-    <select name="role" class="text-sm border border-grey-line rounded-xl px-3.5 py-2.5 bg-white">
-      <option value="admin">Administrator (assigned permissions)</option>
-      {% if me.role == 'super_admin' %}<option value="super_admin">Super Admin (full control)</option>{% endif %}
-    </select>
-    <fieldset class="md:col-span-3 grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
-      <legend class="text-xs font-semibold uppercase tracking-wider text-ink/70 mb-2">Permissions (normal administrators)</legend>
+    <div><label for="inv-name" class="block text-xs font-semibold text-navy mb-1">Full name</label>
+      <input id="inv-name" name="name" required maxlength="80" class="{{ field }}"></div>
+    <div><label for="inv-email" class="block text-xs font-semibold text-navy mb-1">Email</label>
+      <input id="inv-email" name="email" type="email" required maxlength="254" class="{{ field }}"></div>
+    <div><label for="inv-role" class="block text-xs font-semibold text-navy mb-1">Type</label>
+      <select id="inv-role" name="role" class="{{ field }}">
+        <option value="admin">Guest admin (limited time)</option>
+        <option value="super_admin" {{ 'disabled' if main_count >= max_main }}>Main admin (full control) - {{ main_count }} of {{ max_main }} used</option>
+      </select></div>
+    {{ time_select('link_time', link_times, '5m', 'Link expires after', 'inv-link') }}
+    <div data-guest-only>{{ time_select('access_time', access_times, '12h', 'Stay logged in for', 'inv-access') }}</div>
+    <fieldset data-guest-only class="md:col-span-3 grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+      <legend class="text-xs font-semibold text-navy mb-2">What the guest can do</legend>
       {% for p in assignable %}
-      <label class="flex items-start gap-2 text-xs text-ink/70"><input type="checkbox" name="permissions" value="{{ p }}" {{ 'checked disabled' if p == 'dashboard.view' }}>
-        <span><strong class="text-navy">{{ p }}</strong><br>{{ permissions[p] }}</span></label>
+      <label class="flex items-start gap-2 text-sm text-ink/70"><input type="checkbox" name="permissions" value="{{ p }}" class="mt-1" {{ 'checked disabled' if p == 'dashboard.view' }}>
+        <span>{{ permissions[p] }}</span></label>
       {% endfor %}
     </fieldset>
-    <div class="md:col-span-3"><button type="button" class="btn btn-primary" data-jf-action="invite"><i data-lucide="send" class="w-4 h-4"></i> Create invitation</button></div>
+    <div class="md:col-span-3"><button type="button" class="btn btn-primary" data-jf-action="invite"><i data-lucide="link" class="w-4 h-4"></i> Create access link</button></div>
   </form>
   <div id="jf-invite-result" class="mt-5 border border-indigo/30 rounded-2xl p-4" hidden>
-    <label class="text-xs font-semibold uppercase tracking-wider text-ink/70">Invitation link</label>
-    <input data-invite-url readonly class="w-full font-mono text-xs border border-grey-line rounded-xl px-3 py-2 bg-white mt-1" data-select-on-click>
-    <p data-invite-note class="text-[11px] text-ink/60 mt-2"></p>
+    <label for="jf-invite-url" class="text-xs font-semibold text-navy">Access link</label>
+    <div class="flex gap-2 mt-1">
+      <input id="jf-invite-url" data-invite-url readonly class="w-full min-w-0 font-mono text-xs border border-grey-line rounded-xl px-3 py-2 bg-white" data-select-on-click>
+      <button type="button" data-copy-invite class="btn btn-outline btn-sm">Copy</button>
+    </div>
+    <p data-invite-note class="text-xs text-ink/60 mt-2"></p>
   </div>
 </section>
 
 <section class="card p-6">
-  <h2 class="font-display font-semibold text-lg text-navy mb-4">Registered administrators ({{ admins|length }})</h2>
+  <h2 class="font-display font-semibold text-lg text-navy mb-4">Admins and access links ({{ admins|length }})</h2>
   <div class="space-y-4">
   {% for a in admins %}
+    {% set url = '/api/admins/' ~ a.id %}
     <article data-admin-row class="border border-grey-line rounded-2xl p-4">
-      <div class="flex flex-wrap items-center gap-3 mb-3">
+      <div class="flex flex-wrap items-center gap-3">
         <div class="min-w-0">
           <p class="font-semibold text-navy">{{ a.name }} {% if a.id == me.id %}<span class="chip chip-indigo">You</span>{% endif %}</p>
-          <p class="text-xs text-ink/55">{{ a.email }} · {{ a.role_label }}</p>
+          <p class="text-xs text-ink/60 break-all">{{ a.email }} · {{ a.role_label }}</p>
         </div>
-        <span class="chip {{ 'chip-mint' if a.status == 'active' else 'chip-rose' }}">{{ a.status }}</span>
-        {% if a.locked %}<span class="chip chip-rose">locked</span>{% endif %}
-        <span class="text-[11px] text-ink/50 ml-auto">{{ a.credentials|length }} passkey(s) · last sign-in {{ (a.last_login_at|int|admin_dt) if a.last_login_at else 'never' }}</span>
+        {% if a.status == 'invited' %}
+          {% if not a.link %}<span class="chip chip-rose">Link expired</span>
+          {% elif a.link.opened %}<span class="chip chip-indigo">Setting up 2FA</span>
+          {% else %}<span class="chip chip-mint">Link open</span>{% endif %}
+        {% elif a.status == 'disabled' %}<span class="chip chip-rose">Access ended</span>
+        {% elif a.access_ended %}<span class="chip chip-rose">Time over</span>
+        {% elif a.sessions %}<span class="chip chip-mint">Logged in</span>
+        {% else %}<span class="chip chip-indigo">Not logged in</span>{% endif %}
+        {% if a.locked %}<span class="chip chip-rose">Locked</span>{% endif %}
+        <p class="text-xs text-ink/60 md:ml-auto">
+          {% if a.status == 'invited' %}
+            {% if a.link and not a.link.opened %}Link {{ ('expires ' ~ (a.link.expires|int|admin_dt)) if a.link.expires else 'has no time limit' }}{% endif %}
+          {% elif a.access_until %}Access {{ 'ended' if a.access_ended else 'ends' }} {{ a.access_until|int|admin_dt }}
+          {% elif a.access %}Access until a main admin ends it
+          {% else %}Last login {{ (a.last_login_at|int|admin_dt) if a.last_login_at else 'never' }}{% endif %}
+        </p>
       </div>
-      {% if a.id != me.id and (a.role != 'super_admin' or me.role == 'super_admin') %}
-      <details class="text-xs">
-        <summary class="cursor-pointer text-indigo">Manage</summary>
-        <div class="mt-3 grid lg:grid-cols-2 gap-4">
-          <div>
-            <p class="font-semibold text-navy mb-2">Role &amp; permissions</p>
-            <select name="role" class="text-xs border border-grey-line rounded-lg px-2 py-1.5 bg-white mb-2">
-              <option value="admin" {{ 'selected' if a.role == 'admin' }}>Administrator</option>
-              {% if me.role == 'super_admin' %}<option value="super_admin" {{ 'selected' if a.role == 'super_admin' }}>Super Admin</option>{% endif %}
-            </select>
-            <div class="grid sm:grid-cols-2 gap-1">
+      {% if a.id != me.id %}
+      <div class="flex flex-wrap gap-2 mt-3">
+        {% if a.status == 'invited' and a.link %}
+        <button type="button" class="btn btn-outline btn-sm" data-jf-action="cancel-link" data-url="{{ url }}/cancel-link"
+                data-confirm="Expire this link now? {{ a.email }} will not be able to use it.">Expire link now</button>
+        {% endif %}
+        {% if a.status == 'active' %}
+          {% if a.sessions %}<button type="button" class="btn btn-outline btn-sm" data-jf-action="sign-out" data-url="{{ url }}/sign-out"
+                data-confirm="Log out {{ a.email }} now? They can log in again with their passkey and code while their access lasts.">Log out now</button>{% endif %}
+          {% if not a.access_ended %}<button type="button" class="btn btn-outline btn-sm" data-jf-action="status" data-url="{{ url }}/status" data-body='{"active": false}'
+                data-confirm="End access for {{ a.email }} now? They are logged out and cannot log in again.">End access now</button>{% endif %}
+        {% elif a.status == 'disabled' %}
+          <button type="button" class="btn btn-outline btn-sm" data-jf-action="status" data-url="{{ url }}/status" data-body='{"active": true}'>Allow access again</button>
+        {% endif %}
+        <button type="button" class="btn btn-outline btn-sm" data-jf-action="remove" data-url="{{ url }}/remove"
+                data-confirm="Permanently delete {{ a.email }} from the admin area?">Delete</button>
+      </div>
+      <details class="text-sm mt-3">
+        <summary class="cursor-pointer text-indigo">More options</summary>
+        <div class="mt-3 grid lg:grid-cols-2 gap-6">
+          <div class="space-y-3">
+            <p class="font-semibold text-navy">{{ 'New link' if a.status == 'invited' else 'Reset sign-in' }}</p>
+            {% if a.status != 'invited' %}<p class="text-xs text-ink/60">Removes their passkeys, authenticator app and recovery codes, then makes a new link. Use this if they lost their device.</p>{% endif %}
+            {{ time_select('link_time', link_times, '5m', 'Link expires after', 'lt-' ~ a.id) }}
+            {% if a.access %}{{ time_select('access_time', access_times, a.access, 'Stay logged in for', 'at-' ~ a.id) }}{% endif %}
+            {% if a.status == 'invited' %}
+            <button type="button" class="btn btn-outline btn-sm" data-jf-action="link" data-url="{{ url }}/resend-invite">Create new link</button>
+            {% else %}
+            <button type="button" class="btn btn-outline btn-sm" data-jf-action="link" data-url="{{ url }}/reset"
+                    data-confirm="Reset sign-in for {{ a.email }}? They are logged out and must set up 2FA again.">Reset and create link</button>
+            {% if a.access and a.status == 'active' %}
+            <button type="button" class="btn btn-outline btn-sm" data-jf-action="access-time" data-url="{{ url }}/access-time"
+                    data-confirm="Restart the access time of {{ a.email }} from now?">Only change the login time</button>
+            {% endif %}
+            {% endif %}
+          </div>
+          <div class="space-y-3">
+            {% if a.access %}
+            <p class="font-semibold text-navy">What the guest can do</p>
+            <div class="space-y-1.5">
               {% for p in assignable %}
-              <label class="flex items-center gap-1.5"><input type="checkbox" name="perm" value="{{ p }}" {{ 'checked' if p in a.permissions }}> {{ p }}</label>
+              <label class="flex items-start gap-2"><input type="checkbox" name="perm" value="{{ p }}" class="mt-1" {{ 'checked' if p in a.permissions }} {{ 'disabled' if p == 'dashboard.view' }}> {{ permissions[p] }}</label>
               {% endfor %}
             </div>
-            <button type="button" class="btn btn-outline btn-sm mt-2" data-jf-action="access" data-url="/api/admins/{{ a.id }}/access">Save access</button>
-          </div>
-          <div class="space-y-2">
-            <p class="font-semibold text-navy">Account</p>
-            {% if a.status == 'active' %}
-              <button type="button" class="btn btn-outline btn-sm" data-jf-action="status" data-url="/api/admins/{{ a.id }}/status" data-body='{"active": false}'
-                      data-confirm="Deactivate {{ a.email }}? All their sessions end immediately.">Deactivate</button>
-            {% elif a.status == 'disabled' %}
-              <button type="button" class="btn btn-outline btn-sm" data-jf-action="status" data-url="/api/admins/{{ a.id }}/status" data-body='{"active": true}'>Activate</button>
-            {% elif a.status == 'invited' %}
-              <button type="button" class="btn btn-outline btn-sm" data-jf-action="resend" data-url="/api/admins/{{ a.id }}/resend-invite">New invitation link</button>
+            <button type="button" class="btn btn-outline btn-sm" data-jf-action="access" data-url="{{ url }}/access">Save</button>
             {% endif %}
-            {% if a.status in ('active', 'invited') %}
-            <button type="button" class="btn btn-outline btn-sm" data-jf-action="reset" data-url="/api/admins/{{ a.id }}/reset"
-                    data-confirm="Reset sign-in for {{ a.email }}? All passkeys, authenticator app and recovery codes are removed and a new invitation is created.">Reset enrollment</button>
-            {% endif %}
-            <button type="button" class="btn btn-outline btn-sm" data-jf-action="remove" data-url="/api/admins/{{ a.id }}/remove"
-                    data-confirm="Permanently remove administrator {{ a.email }}?">Remove</button>
             {% if a.credentials %}
-            <p class="font-semibold text-navy mt-3">Passkeys</p>
+            <p class="font-semibold text-navy">Passkeys</p>
             <ul class="space-y-1">
               {% for c in a.credentials %}
-              <li class="flex items-center gap-2">{{ c.name }} <span class="text-ink/40">({{ 'synced' if c.synced else 'device-bound' }})</span>
-                <button type="button" class="text-rose-600 underline ml-auto" data-jf-action="revoke" data-url="/api/admins/{{ a.id }}/passkeys/{{ c.id }}/revoke"
-                        data-confirm="Revoke this passkey? The administrator is signed out everywhere.">Revoke</button></li>
+              <li class="flex items-center gap-2">{{ c.name }}
+                <button type="button" class="text-rose-600 underline ml-auto" data-jf-action="revoke" data-url="{{ url }}/passkeys/{{ c.id }}/revoke"
+                        data-confirm="Remove this passkey? {{ a.email }} is logged out everywhere.">Remove</button></li>
               {% endfor %}
             </ul>
             {% endif %}

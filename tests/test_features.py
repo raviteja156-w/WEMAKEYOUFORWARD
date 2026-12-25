@@ -234,7 +234,8 @@ def test_public_pages_and_ended_jobs(world, fake_db):
     row = next(j for j in fake_db.rows["jobs"] if j["id"] == world["job"])
     row["published_at"] = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
     job_store._invalidate()
-    assert guest.get(f"/jobs/{world['job']}").status_code == 404
+    ended = guest.get(f"/jobs/{world['job']}")
+    assert ended.status_code == 410 and "Zebra Keeper" not in text(ended)      # "this job ad has ended"
     assert "Zebra Keeper" not in text(guest.get("/jobs"))
     assert seeker().get(f"/jobs/{world['job']}").status_code == 200             # someone who applied can still read it
 

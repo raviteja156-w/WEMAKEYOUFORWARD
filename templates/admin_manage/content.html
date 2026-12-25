@@ -1,0 +1,13 @@
+{% extends "admin_manage/_page.html" %}
+{% block page_title %}Website texts{% endblock %}
+{% block intro %}Choose what to change. Colours and layout stay the same.{% endblock %}
+{% block manage %}
+<div class="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
+  {% for key, g in groups.items() %}
+  <a href="{{ admin_base }}/content/{{ key }}" class="card card-hover p-5 flex items-center gap-3">
+    <span class="icon-badge icon-badge-indigo w-10 h-10"><i data-lucide="{{ g.icon }}" class="w-5 h-5"></i></span>
+    <span><span class="font-semibold text-navy block">{{ g.name }}</span><span class="text-xs text-ink/60">{{ 'Changed by you' if changed(key) else 'Original text' }}</span></span>
+  </a>
+  {% endfor %}
+</div>
+{% endblock %}

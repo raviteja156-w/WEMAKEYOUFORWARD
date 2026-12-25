@@ -36,7 +36,9 @@ import auth_common  # noqa: E402
 import employer_auth  # noqa: E402
 import job_alerts  # noqa: E402
 import job_store  # noqa: E402
+import price_plans  # noqa: E402
 import security  # noqa: E402
+import settings_store  # noqa: E402
 import seeker_auth  # noqa: E402
 
 
@@ -66,6 +68,9 @@ def _clean_state():
     os.environ["ALLOWED_HOSTS"] = hosts
     job_store._cache.update(at=-1e9, jobs=None)
     security._hits.clear()
+    price_plans.clear_cache()
+    settings_store._cache.clear()
+    settings_store._local.clear()
 
 
 @pytest.fixture

@@ -11,7 +11,7 @@ TEMPLATES = ROOT / "templates"
 ADMIN = "/" + app_module.ADMIN_PATH
 # Everything that can be shown under the admin address.
 ADMIN_TEMPLATES = [TEMPLATES / "base.html", TEMPLATES / "admin.html", TEMPLATES / "404.html",
-                   *sorted((TEMPLATES / "admin_auth").glob("*.html"))]
+                   *sorted((TEMPLATES / "admin_auth").glob("*.html")), *sorted((TEMPLATES / "admin_manage").glob("*.html"))]
 
 
 @pytest.fixture

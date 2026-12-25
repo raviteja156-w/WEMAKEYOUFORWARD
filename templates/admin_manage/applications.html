@@ -1,0 +1,55 @@
+{% extends "admin_manage/_page.html" %}
+{% import "admin_manage/_ui.html" as ui %}
+{% block page_title %}Applications{% endblock %}
+{% block intro %}{{ total }} application{{ '' if total == 1 else 's' }}{% if job_id %} for job no. {{ job_id }}{% endif %}{% if seeker_id %} from one person{% endif %}{% if job_id or seeker_id %} · <a class="underline" href="{{ admin_base }}/applications">show all</a>{% endif %}{% endblock %}
+{% macro stage(a, place) %}
+<select data-admin-change="/api/admin/applications/{{ a.id }}/stage" data-name="stage" aria-label="Stage of {{ a.who }}" id="stage-{{ place }}-{{ a.id }}" class="text-sm border border-grey-line rounded-xl px-3 py-2">
+  {% for s in stages %}<option{{ ' selected' if s == a.stage }}>{{ s }}</option>{% endfor %}
+</select>
+{% endmacro %}
+{% macro remove(a) %}<button type="button" class="btn btn-outline btn-sm !text-rose" data-admin-post="/api/admin/applications/{{ a.id }}/delete" data-confirm="Delete this application? The person and the employer no longer see it. This cannot be undone.">Delete</button>{% endmacro %}
+{% macro note(a) %}{% if a.cover_note %}<details class="text-xs text-ink/70 mt-1"><summary class="cursor-pointer">Cover note</summary><p class="whitespace-pre-line break-words mt-1">{{ a.cover_note }}</p></details>{% endif %}{% endmacro %}
+{% block manage %}
+<div class="grid md:grid-cols-2 gap-4 mb-6">
+  <form method="post" action="{{ admin_base }}/find-seeker" class="card p-5 flex flex-wrap items-end gap-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="flex-1 min-w-0">{{ ui.input('find', 'email', 'Find a person', '', 'email', 'email address', 'required') }}</div>
+    <button class="btn btn-outline" type="submit">Find</button>
+  </form>
+  <details class="card p-5">
+    <summary class="cursor-pointer font-semibold text-navy">Add an application</summary>
+    <form data-admin-form="/api/admin/applications" class="grid sm:grid-cols-2 gap-4 mt-4">
+      {{ ui.input('add-email', 'email', "Job seeker's email", '', 'email', extra='required') }}
+      {{ ui.input('add-job', 'job_id', 'Job number', job_id or '', 'number', extra='required min="1"') }}
+      <div class="sm:col-span-2">{{ ui.error() }}</div>
+      <button class="btn btn-primary" type="submit">Add</button>
+    </form>
+  </details>
+</div>
+{% set keep = {} %}{% if job_id %}{% set _ = keep.update(job=job_id) %}{% endif %}{% if seeker_id %}{% set _ = keep.update(seeker=seeker_id) %}{% endif %}
+{% set names = {'': 'All'} %}{% for s in stages %}{% set _ = names.update({s: s}) %}{% endfor %}
+{{ ui.tabs(names, which, keep=keep) }}
+<div class="card p-0 overflow-hidden">
+  <table class="nx-table nx-table-desktop w-full">
+    <thead><tr><th>Date</th><th>Job seeker</th><th>Job</th><th>Stage</th><th></th></tr></thead>
+    <tbody>{% for a in rows %}
+      <tr>
+        <td class="whitespace-nowrap">{{ a.applied|nice_date }}</td>
+        <td><span class="font-semibold text-navy">{{ a.who }}</span>{% if a.email != a.who %}<br><span class="text-xs text-ink/60">{{ a.email }}</span>{% endif %}{{ note(a) }}</td>
+        <td>{{ a.job }}<br><span class="text-xs text-ink/60">No. {{ a.job_id }} · {{ a.company }}</span></td>
+        <td>{{ stage(a, 'd') }}</td><td class="text-right">{{ remove(a) }}</td>
+      </tr>{% endfor %}
+    </tbody>
+  </table>
+  <ul class="nx-table-mobile">{% for a in rows %}
+    <li class="p-4 border-b border-grey-line space-y-2">
+      <p class="font-semibold text-navy break-words">{{ a.who }}</p>
+      <p class="text-xs text-ink/60 break-words">{{ a.job }} · {{ a.company }} · {{ a.applied|nice_date }}</p>{{ note(a) }}
+      <div class="flex flex-wrap gap-2">{{ stage(a, 'm') }}{{ remove(a) }}</div>
+    </li>{% endfor %}
+  </ul>
+  {% if not rows %}<p class="p-8 text-center text-sm text-ink/60">No applications here.</p>{% endif %}
+</div>
+{% set _ = keep.update(show=which) %}
+{{ ui.pager(page, pages, keep) }}
+{% endblock %}

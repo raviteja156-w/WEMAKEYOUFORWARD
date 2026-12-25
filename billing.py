@@ -3,7 +3,6 @@ from flask import Blueprint, abort, render_template
 
 import data
 import job_store
-import payments
 from db import get_db
 from employer_auth import current_company, current_employer, employer_required
 
@@ -26,7 +25,7 @@ def _invoice(order):
 @employer_required
 def overview():
     invoices = [_invoice(o) for o in _orders(current_employer()["id"])]
-    drafts = [j for j in job_store.jobs_for_employer(current_employer()) if j["status"] in payments.PAYABLE]
+    drafts = [j for j in job_store.jobs_for_employer(current_employer()) if job_store.can_pay(j)]
     return render_template("account/billing.html", invoices=invoices, total=sum(i["amount"] for i in invoices),
                            unpaid=drafts, currency=data.JOB_POST_CURRENCY)
 

@@ -66,7 +66,7 @@
           document.querySelector(`[data-job-row-mobile="${jobId}"]`)?.remove();
           if (typeof showToast === 'function') showToast('Job permanently deleted.', { icon: 'trash-2' });
         } else {
-          alert(res.error || 'Failed to delete job.');
+          alert(res.error || res.message || 'Failed to delete job.');
         }
       } catch (err) {
         alert('Network error while deleting job.');

@@ -255,6 +255,35 @@
     });
   }
 
+  // ------------------------------------------------------------------------- page: access link --
+  if (document.getElementById('jf-admin-invite')) {
+    const err = document.getElementById('jf-invite-msg');
+    const btn = document.getElementById('jf-invite-open');
+    const token = window.location.hash.slice(1);
+    history.replaceState(null, '', window.location.pathname);       // keep the token out of the browser history
+    if (!token) { msg(err, 'Open the full link that you received. If you reloaded this page, open the link again.'); btn.disabled = true; }
+    btn.addEventListener('click', async () => {
+      msg(err, ''); busy(btn, true);
+      try {
+        const res = await post('/api/invite/open', { token });
+        if (!res.ok) throw new Error(res.error);
+        window.location.assign(res.redirect);
+      } catch (e) { msg(err, friendlyError(e)); busy(btn, false); }
+    });
+  }
+
+  // ----------------------------------------------------------------------- page: admins (form) --
+  const roleSelect = document.getElementById('inv-role');
+  function syncRole() {
+    if (!roleSelect) return;
+    const main = roleSelect.value === 'super_admin';
+    document.querySelectorAll('[data-guest-only]').forEach((n) => { n.hidden = main; });
+    const link = document.getElementById('inv-link');
+    link.querySelector('option[value=permanent]').disabled = main;
+    if (main && link.value === 'permanent') link.value = '5m';
+  }
+  if (roleSelect) { roleSelect.addEventListener('change', syncRole); syncRole(); }
+
   // ---------------------------------------------------- page: security + admins (data-jf-action) --
   document.addEventListener('click', async (ev) => {
     const el = ev.target.closest('[data-jf-action]');
@@ -278,16 +307,22 @@
       } else if (action === 'invite') {
         const form = document.getElementById('jf-invite-form');
         const fd = new FormData(form);
-        res = await sensitive('/api/admins/invite', { name: fd.get('name'), email: fd.get('email'), role: fd.get('role'), permissions: fd.getAll('permissions') });
-        if (res.ok) { showInvite(res); form.reset(); return; }
+        res = await sensitive('/api/admins/invite', { name: fd.get('name'), email: fd.get('email'), role: fd.get('role'), permissions: fd.getAll('permissions'),
+          link_time: fd.get('link_time'), access_time: fd.get('access_time') });
+        if (res.ok) { showInvite(res); form.reset(); syncRole(); return; }
       } else if (action === 'access') {
         const row = el.closest('[data-admin-row]');
         const perms = Array.from(row.querySelectorAll('input[name=perm]:checked')).map((i) => i.value);
-        const role = row.querySelector('select[name=role]').value;
-        res = await sensitive(el.dataset.url, { role, permissions: perms });
+        res = await sensitive(el.dataset.url, { permissions: perms });
+      } else if (action === 'link' || action === 'access-time') {
+        const row = el.closest('[data-admin-row]');
+        const pick = (n) => (row.querySelector('select[name=' + n + ']') || {}).value;
+        const body = { access_time: pick('access_time') };
+        if (action === 'link') body.link_time = pick('link_time');
+        res = await sensitive(el.dataset.url, body);
+        if (res.ok && res.invite_url) { showInvite(res); return; }
       } else {
         res = await sensitive(el.dataset.url, el.dataset.body ? JSON.parse(el.dataset.body) : {});
-        if (res.ok && res.invite_url) { showInvite(res); return; }
       }
       if (!res.ok) throw new Error(res.error);
       msg(out, res.emailed ? 'Done. The new link was emailed to the administrator.' : 'Saved.', 'ok');
@@ -300,7 +335,12 @@
     if (!box) return;
     box.hidden = false;
     box.querySelector('[data-invite-url]').value = res.invite_url;
-    box.querySelector('[data-invite-note]').textContent = (res.emailed ? 'An email with this link was sent. ' : 'Email is not configured - send this link to the administrator over a trusted channel. ')
-      + 'It works once and expires in ' + res.expires_hours + ' hours. It is not shown again.';
+    box.querySelector('[data-invite-note]').textContent = (res.emailed ? 'The link was also sent by email. ' : 'Email is not set up yet, so send this link yourself, privately. ')
+      + 'It works once. Link time: ' + res.link_label + '. ' + (res.main_admin ? 'This person becomes a main admin. ' : 'Login time: ' + res.access_label + '. ')
+      + 'Copy it now: it is not shown again. Reload this page to see it in the list.';
+    const copy = box.querySelector('[data-copy-invite]');
+    copy.onclick = async () => { await navigator.clipboard.writeText(res.invite_url); copy.textContent = 'Copied'; };
+    copy.textContent = 'Copy';
+    box.scrollIntoView({ block: 'center' });
   }
 })();

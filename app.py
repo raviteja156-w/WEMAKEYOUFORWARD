@@ -11,10 +11,11 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 load_dotenv()
 
-from flask import Flask, Response, abort, render_template, session, jsonify, request, redirect, url_for, send_file, flash
+from flask import Flask, Response, abort, g, render_template, session, jsonify, request, redirect, url_for, send_file, flash
 from markupsafe import escape
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+import au_time
 import data
 import db
 import job_store
@@ -32,11 +33,14 @@ import geo
 import inbox
 import job_alerts
 import payments
+import price_plans
 import admin_auth
+import admin_manage
 import admin_routes
 import monitoring
 import runtime_config
 import settings_store
+import site_content
 import validators as v
 import excel_service
 import security
@@ -93,6 +97,8 @@ app.register_blueprint(job_alerts.api_bp)
 ADMIN_PATH = admin_auth.url_path()      # secret admin URL prefix (see admin_auth.py)
 # Admin sign-in (passkey + mandatory TOTP), one-time setup, invitations, devices, admin management, audit.
 app.register_blueprint(admin_routes.create_blueprint(ADMIN_PATH))
+# Payments, plans, jobs, applications, prices and website texts.
+app.register_blueprint(admin_manage.create_blueprint(ADMIN_PATH))
 
 # Permission (and fresh passkey re-check for critical actions) required by each existing /api/admin endpoint.
 # Any /api/admin endpoint missing from this map is Super-Admin-only (fail safe).
@@ -104,6 +110,7 @@ ADMIN_API_RULES = {
     "api_admin_delete_resume": ("users.manage", True),
     "api_admin_delete_job": ("jobs.delete", True),
     "api_admin_delete_user": ("users.manage", True),
+    **admin_manage.API_RULES,
 }
 
 
@@ -113,9 +120,6 @@ def current_role():
     if role == "admin" and not admin_auth.is_admin():
         return "guest"
     return role
-
-
-SUPPORT_EMAIL = "support@jobflex.com.au"
 
 
 @app.context_processor
@@ -131,6 +135,9 @@ def inject_globals():
         if role in ("employer", "seeker"):
             role = "guest"         # these views can no longer be faked
     me = employer or seeker_row
+    employer_plans = price_plans.plans()
+    job_plan = payments.package() or data.STANDARD_PACKAGE
+    contact_text = site_content.page("contact")
     return {
         "demo_role": role,
         "unread": inbox.unread_counts(role, me["id"]) if me else {"bell": 0, "messages": 0},
@@ -140,11 +147,23 @@ def inject_globals():
         "csrf_token": employer_auth.csrf_token,
         "saved_count": len(store.saved_job_ids(seeker_row["id"])) if seeker_row else 0,
         "stripe_enabled": payments.enabled(),
-        "job_price": data.JOB_POST_PRICE,
+        "job_plans": employer_plans,
+        "job_plan": job_plan,                               # the price shown first ("from A$..")
+        "job_price": job_plan["price"],
         "max_bulk_jobs": data.MAX_BULK_JOBS,
-        "support_email": SUPPORT_EMAIL,
+        "contact_text": contact_text,
+        "support_email": contact_text["support_email"],
+        "site_text": site_content.page,                     # texts the admin can change
+        "announcement": site_content.announcement,
         "demo_enabled": auth_common.demo_enabled(),
     }
+
+
+app.add_template_filter(price_plans.money, "money")
+app.add_template_filter(price_plans.period, "period")
+app.add_template_filter(price_plans.split_soon, "split_soon")
+app.add_template_filter(au_time.label, "nice_date")
+app.add_template_filter(au_time.day, "date_input")
 
 
 @app.template_filter("posted_label")
@@ -232,6 +251,7 @@ def audit_admin_api(resp):
         body = request.get_json(silent=True) if request.is_json else None
         if isinstance(body, dict):
             details.update({k: body[k] for k in ("action", "scope") if k in body})
+        details.update(g.get("audit_extra") or {})
         admin_auth.audit(f"api:{request.endpoint}", status="success" if resp.status_code < 400 else "failure",
                          http_status=resp.status_code, **details)
     return resp
@@ -423,6 +443,9 @@ def job_details(job_id):
     # A job that is not live is only for the employer who owns it. People who saved it or applied to it keep seeing
     # it after it has ended.
     ended = job["status"] == job_store.EXPIRED and (is_saved or has_applied)
+    if job["status"] == job_store.EXPIRED and not (is_owner or ended):
+        similar = [j for j in data.live_jobs() if j["industry"] == job["industry"]][:3]
+        return render_template("job_ended.html", similar=similar, salary_label=data.salary_label), 410
     if job["status"] != "Approved" and not (is_owner or ended):
         return render_template("404.html"), 404
     if job["status"] == "Approved" and not is_owner:
@@ -453,12 +476,17 @@ def seeker_dashboard():
                            salary_label=data.salary_label)
 
 
+def _bulk_plans():
+    return [{"id": p["id"], "name": p["name"], "price": p["price"], "days": p["days"]}
+            for p in price_plans.plans(price_plans.EMPLOYER)]
+
+
 @app.route("/dashboard/employer")
 @employer_required
 def employer_dashboard():
     employer = current_employer()
     my_jobs = sorted(data.jobs_for_employer(employer), key=lambda j: j["posted_days_ago"])
-    live_jobs = [j for j in my_jobs if j["status"] == "Approved"]
+    live_jobs = [j for j in my_jobs if job_store.is_live(j)]
     my_candidates = data.candidates_for_employer(employer)
     shortlisted = sum(1 for c in my_candidates if c["stage"] in ("Shortlisted", "Interview", "Offer", "Hired"))
     recent_applicants = sorted(my_candidates, key=lambda c: c["applied_date"], reverse=True)[:5]
@@ -467,8 +495,8 @@ def employer_dashboard():
     bulk_options = {
         "fields": [{"label": f[0], "key": f[1], "required": f[2], "help": f[4]} for f in excel_service.BULK_FIELDS],
         "industries": data.INDUSTRIES, "job_types": data.JOB_TYPES, "work_modes": data.WORK_MODES,
-        "experience_levels": data.EXPERIENCE_LEVELS, "unit_price": data.JOB_POST_PRICE,
-        "currency": data.JOB_POST_CURRENCY, "max_jobs": data.MAX_BULK_JOBS,
+        "experience_levels": data.EXPERIENCE_LEVELS, "unit_price": payments.job_price(),
+        "plans": _bulk_plans(), "currency": data.JOB_POST_CURRENCY, "max_jobs": data.MAX_BULK_JOBS,
         "formats": list(excel_service.ALLOWED_EXTENSIONS), "stripe": payments.enabled(),
     }
     return render_template(
@@ -513,23 +541,27 @@ def api_employer_candidates():
 def pricing():
     """Pricing is only visible after login, inside the respective dashboard."""
     if current_employer():
-        return render_template("pricing.html", packages=data.PACKAGES)
+        return render_template("pricing.html")
     if current_seeker():
         return redirect(url_for("seeker_dashboard"))    # JOBFLEX is free for job seekers
     if current_role() == "admin":
-        return render_template("pricing.html", packages=data.PACKAGES)
+        return render_template("pricing.html")
     return redirect(url_for("employer.login", next=url_for("pricing")))
 
 
 @app.route("/checkout")
 @employer_required
 def checkout():
-    package = data.STANDARD_PACKAGE
     employer = current_employer()
+    package = payments.package(request.args.get("package")) or payments.package()
+    if not package:
+        flash("Job posts can't be bought right now. Please try again later.", "error")
+        return redirect(url_for("employer_dashboard"))
     job = job_store.get_job(request.args.get("job")) if request.args.get("job") else job_store.latest_draft(employer)
-    if job and (job.get("employer_id") != employer["id"] or job["status"] not in payments.PAYABLE):
+    if job and (job.get("employer_id") != employer["id"] or not job_store.can_pay(job)):
         return render_template("404.html"), 404
-    draft = {"job_id": job["id"], "title": job["title"], "renew": job["status"] != "Draft"} if job else {}
+    draft = {"job_id": job["id"], "title": job["title"], "renew": job["status"] != "Draft",
+             "live_until": job.get("ends_at"), "ended": job.get("ended")} if job else {}
     return render_template("checkout.html", package=package, draft=draft,
                            cancelled=request.args.get("cancelled") == "1")
 
@@ -556,7 +588,7 @@ def admin():
         return render_template("404.html"), 404
     can = lambda perm: admin_auth.has_permission(perm, me)  # noqa: E731
     every_job = [j for j in data.all_jobs() if j["status"] != "Draft"]
-    live_jobs = [j for j in every_job if j["status"] == "Approved"]
+    live_jobs = [j for j in every_job if job_store.is_live(j)]
     pending_jobs = [j for j in every_job if j["status"] == "Pending"]
     rejected_jobs = [j for j in every_job if j["status"] == "Rejected"]
     stats = job_store.platform_stats()
@@ -664,13 +696,15 @@ def api_checkout():
         return jsonify({"ok": False, "error": payments.UNAVAILABLE}), 503
     payload = request.get_json(silent=True) or {}
     employer = current_employer()
-    package = data.STANDARD_PACKAGE
+    package, problem = payments.plan_for_checkout(payload)
+    if problem:
+        return problem
     try:
         wanted = int(payload.get("job_id") or 0)
     except (TypeError, ValueError):
         wanted = 0
     job = job_store.get_job(wanted) if wanted else job_store.latest_draft(employer)
-    if not job or job.get("employer_id") != employer["id"] or job.get("status") not in payments.PAYABLE:
+    if not job or job.get("employer_id") != employer["id"] or not job_store.can_pay(job):
         return jsonify({"ok": False, "error": "No draft job to publish."}), 404
     payments.publish_paid_jobs(employer["id"], [job["id"]], package)
     return jsonify({"ok": True, "job_id": job["id"]})
@@ -758,7 +792,7 @@ def api_moderate(job_id):
         return jsonify({"ok": False, "error": "This job's paid time is over or not paid yet. The employer has to pay "
                                               "for it before it can go live."}), 409
     if action in mapping:
-        job_store.update_job(job_id, status=mapping[action])
+        job_store.set_status(job, mapping[action])
         return jsonify({"ok": True, "status": mapping[action]})
     return jsonify({"ok": False}), 400
 
@@ -803,8 +837,8 @@ def download_job_template(fmt="xlsx"):
 @employer_required
 def api_bulk_fields():
     """The field names employers must use when preparing a bulk upload (shown before uploading)."""
-    return jsonify({"ok": True, "unit_price": data.JOB_POST_PRICE, "currency": data.JOB_POST_CURRENCY,
-                    "max_jobs": data.MAX_BULK_JOBS, "formats": list(excel_service.ALLOWED_EXTENSIONS),
+    return jsonify({"ok": True, "unit_price": payments.job_price(), "plans": _bulk_plans(),
+                    "currency": data.JOB_POST_CURRENCY, "max_jobs": data.MAX_BULK_JOBS, "formats": list(excel_service.ALLOWED_EXTENSIONS),
                     "fields": [{"label": f[0], "key": f[1], "required": f[2], "example": str(f[3]), "help": f[4]}
                                for f in excel_service.BULK_FIELDS]})
 
@@ -833,9 +867,10 @@ def api_bulk_upload_jobs():
         return jsonify({"ok": False, "error": "No jobs provided for upload."}), 400
     res = job_store.bulk_create_jobs(current_employer(), current_company(), jobs_list)
     if res.get("ok"):
-        res["unit_price"] = data.JOB_POST_PRICE
+        plan = payments.package(payload.get("package")) or payments.package() or data.STANDARD_PACKAGE
+        res["unit_price"], res["package"] = plan["price"], plan["id"]
         res["currency"] = data.JOB_POST_CURRENCY
-        res["total"] = float(payments.bulk_total(res["created_count"]))
+        res["total"] = float(payments.bulk_total(res["created_count"], plan))
     return jsonify(res), 200 if res.get("ok") else 400
 
 
@@ -999,7 +1034,7 @@ def admin_emergency_reset_command(email):
                    "the authenticator secret and recovery codes will be removed.")
         if click.prompt("Type RESET to continue") != "RESET":
             raise click.ClickException("Cancelled.")
-        target, token = admin_auth.reset_enrollment(target["id"], "cli-emergency", hours=1)
+        target, token = admin_auth.reset_enrollment(target["id"], "cli-emergency", seconds=3600)
         admin_auth.audit("emergency-reset", email="cli-emergency", target=target["email"])
         admin_auth.notify(target, "Emergency reset of your JOBFLEX admin sign-in",
                           "Your passkeys and authenticator app were reset from the server console.")

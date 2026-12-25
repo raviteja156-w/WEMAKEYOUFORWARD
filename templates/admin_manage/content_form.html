@@ -1,0 +1,33 @@
+{% extends "admin_manage/_page.html" %}
+{% import "admin_manage/_ui.html" as ui %}
+{% block page_title %}{{ spec.name }}{% endblock %}
+{% block intro %}{{ spec.hint }}{% endblock %}
+{% block top_action %}<div class="flex flex-wrap gap-2"><a href="{{ url_for(spec.page) }}" target="_blank" rel="noopener" class="btn btn-outline">See the page</a><a href="{{ admin_base }}/content" class="btn btn-outline">Back</a></div>{% endblock %}
+{% macro section(title, body) %}
+<fieldset class="border border-grey-line rounded-xl p-4 space-y-3" data-section>
+  <input name="section_title" data-list value="{{ title }}" aria-label="Section title" placeholder="Section title" maxlength="160" class="{{ ui.box }}">
+  <textarea name="section_body" data-list rows="7" aria-label="Section text" class="{{ ui.box }}">{{ body }}</textarea>
+  <button type="button" class="btn btn-outline btn-sm !text-rose" data-section-remove>Remove section</button>
+</fieldset>
+{% endmacro %}
+{% block manage %}
+<form class="card p-6 md:p-8 space-y-5" data-admin-form="/api/admin/content/{{ group }}">
+  {% for f in spec.fields %}
+    {% if f.kind == 'check' %}{{ ui.check(f.key, f.key, f.label, values[f.key]) }}
+    {% elif f.kind == 'text' %}{{ ui.area(f.key, f.key, f.label, values[f.key], 3, extra='maxlength="' ~ f.limit ~ '"') }}
+    {% elif f.kind == 'date' %}{{ ui.input(f.key, f.key, f.label, values[f.key], 'date') }}
+    {% else %}{{ ui.input(f.key, f.key, f.label, values[f.key], extra='maxlength="' ~ f.limit ~ '"') }}{% endif %}
+  {% endfor %}
+  {% if values.sections %}
+  <p class="text-sm text-ink/70">Empty line = new paragraph. Start a line with “- ” for a list point. **Two stars** make bold text.</p>
+  <div class="space-y-5" data-sections>{% for s in values.sections %}{{ section(s.title, s.body) }}{% endfor %}</div>
+  <template data-section-new>{{ section('', '') }}</template>
+  <button type="button" class="btn btn-outline" data-section-add>+ Add a section</button>
+  {% endif %}
+  {{ ui.error() }}
+  <div class="flex flex-wrap gap-3">
+    <button class="btn btn-primary" type="submit">Save</button>
+    {% if changed %}<button type="button" class="btn btn-outline" data-admin-post="/api/admin/content/{{ group }}/reset" data-confirm="Put back the original texts of “{{ spec.name }}”? Your texts here are removed.">Back to original</button>{% endif %}
+  </div>
+</form>
+{% endblock %}

@@ -65,6 +65,12 @@ def set(key, value):
                       "so the setting survives restarts.")
 
 
+def forget(key):
+    """Read this setting from the database again next time."""
+    with _lock:
+        _cache.pop(key, None)
+
+
 def location_scope():
     value = str(get("location_scope", _default_scope()) or "").upper()
     return value if value in SCOPES else _default_scope()

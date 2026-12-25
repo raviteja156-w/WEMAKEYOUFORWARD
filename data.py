@@ -178,11 +178,11 @@ JOB_POST_CURRENCY = "AUD"
 MAX_BULK_JOBS = 50
 
 STANDARD_PACKAGE = {
-    "id": "standard", "name": "Job Post", "price": JOB_POST_PRICE, "tagline": "One job ad, live for 30 days.",
+    "id": "standard", "audience": "employer", "name": "Job Post", "price": JOB_POST_PRICE, "days": 30, "tagline": "One job ad, live for 30 days.",
     "features": ["Listed in Find Jobs and matching alerts", "30 days live", "Applicant tracking board",
                  "Views and applications analytics"],
-}
-PACKAGES = [STANDARD_PACKAGE]
+    "featured": False, "active": True, "sort": 100,
+}       # built-in price; the admin's own prices are in price_plans.py
 
 # --- Database-backed data (thin wrappers around job_store) ---
 def all_jobs():

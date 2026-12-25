@@ -4,17 +4,18 @@
 
 <div class="max-w-6xl mx-auto px-5 md:px-8 py-14 md:py-20 text-center">
   <span class="icon-badge icon-badge-mint w-12 h-12 mx-auto mb-4"><i data-lucide="tag" class="w-6 h-6"></i></span>
-  <h1 class="font-display text-3xl md:text-4xl font-bold text-cream tracking-tight">One simple price per job</h1>
-  <p class="mt-3 text-cream/60 max-w-lg mx-auto">A${{ job_price }} AUD for every job you post, each time you post it. Bulk uploads are charged per job.</p>
+  <h1 class="font-display text-3xl md:text-4xl font-bold text-cream tracking-tight">{{ 'One simple price per job' if job_plans|length == 1 else 'Simple prices per job' }}</h1>
+  <p class="mt-3 text-cream/60 max-w-lg mx-auto">You pay for every job you post, each time you post it. Bulk uploads are charged per job.</p>
 </div>
 
-<div class="max-w-xl mx-auto px-5 md:px-8 pb-20">
-  {% for p in packages %}
-  <div class="card ring-2 ring-indigo p-8 flex flex-col">
+<div class="{{ 'max-w-xl' if job_plans|length < 2 else 'max-w-6xl' }} mx-auto px-5 md:px-8 pb-20">
+  <div class="grid gap-6 {{ 'md:grid-cols-2' if job_plans|length == 2 }} {{ 'md:grid-cols-2 lg:grid-cols-3' if job_plans|length > 2 }}">
+  {% for p in job_plans %}
+  <div class="card {{ 'ring-2 ring-indigo' if p.id == job_plan.id }} p-8 flex flex-col" data-price-plan="{{ p.id }}">
     <p class="font-display font-semibold text-navy">{{ p.name }}</p>
     <p class="text-xs text-ink/50 mt-1 mb-4">{{ p.tagline }}</p>
-    <p class="font-display text-4xl font-bold text-navy mb-1">A${{ p.price }}<span class="text-sm font-normal text-ink/40"> AUD</span></p>
-    <p class="text-xs text-ink/40 mb-5">per job / 30 days</p>
+    <p class="font-display text-4xl font-bold text-navy mb-1">A${{ p.price|money }}<span class="text-sm font-normal text-ink/40"> AUD</span></p>
+    <p class="text-xs text-ink/40 mb-5">per job / {{ p.days|period }}</p>
     <ul class="space-y-2.5 mb-6 flex-1">
       {% for f in p.features %}
       <li class="flex items-start gap-2 text-sm text-ink/70"><i data-lucide="check" class="w-4 h-4 text-mint mt-0.5 shrink-0"></i>{{ f }}</li>
@@ -22,11 +23,14 @@
     </ul>
     <div class="rounded-xl bg-cream-dim p-4 text-sm text-ink/70 mb-6">
       <p class="font-semibold text-navy mb-1">Bulk upload example</p>
-      <p>10 jobs &times; A${{ job_price }} = <strong class="text-navy">A${{ job_price * 10 }} AUD</strong></p>
+      <p>10 jobs &times; A${{ p.price|money }} = <strong class="text-navy">A${{ (p.price * 10)|money }} AUD</strong></p>
     </div>
-    <a href="{{ url_for('post_job') }}" class="btn btn-accent w-full">Post a job</a>
+    <a href="{{ url_for('post_job', package=p.id) }}" class="btn btn-accent w-full">Post a job</a>
   </div>
+  {% else %}
+  <div class="card p-8 text-center text-sm text-ink/70">Job posts can't be bought right now. Please check again later.</div>
   {% endfor %}
+  </div>
 
   <div class="mt-10 bg-white border border-grey-line rounded-2xl p-6 flex items-center gap-3 justify-center">
     <i data-lucide="badge-check" class="w-5 h-5 text-mint shrink-0" style="color:#0E7A64"></i>

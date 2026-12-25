@@ -101,12 +101,20 @@
       <h2 class="font-display font-semibold text-lg text-navy mb-1">Review your job</h2>
       <p class="text-sm text-ink/50 mb-5">Check the details below. Use Back to change anything before you pay.</p>
       <dl id="review-summary" class="grid grid-cols-[140px_1fr] gap-x-4 gap-y-2 text-sm"></dl>
-      <div class="mt-6 rounded-2xl border-2 border-indigo bg-indigo/5 p-4 flex items-center justify-between">
-        <div>
-          <p class="font-display font-semibold text-navy">Job post</p>
-          <p class="text-xs text-ink/50 mt-0.5">Live for 30 days &middot; charged per job, every time you post</p>
-        </div>
-        <p class="font-display font-bold text-navy">A${{ job_price }} <span class="text-xs font-normal text-ink/50">AUD</span></p>
+      {% set chosen = request.args.get('package') if request.args.get('package') in job_plans|map(attribute='id')|list else job_plan.id %}
+      <div class="mt-6 space-y-3" role="radiogroup" aria-label="Job post">
+      {% for p in job_plans %}
+      <label class="rounded-2xl border-2 border-indigo bg-indigo/5 p-4 flex items-center justify-between gap-3 cursor-pointer">
+        <span class="flex items-center gap-3">
+          <input type="radio" name="package" value="{{ p.id }}" data-price="{{ p.price|money }}" {{ 'checked' if p.id == chosen }} class="{{ 'hidden' if job_plans|length == 1 }}">
+          <span>
+          <span class="block font-display font-semibold text-navy">{{ p.name }}</span>
+          <span class="block text-xs text-ink/50 mt-0.5">Live for {{ p.days|period }} &middot; charged per job, every time you post</span>
+          </span>
+        </span>
+        <span class="font-display font-bold text-navy whitespace-nowrap">A${{ p.price|money }} <span class="text-xs font-normal text-ink/50">AUD</span></span>
+      </label>
+      {% endfor %}
       </div>
     </div>
 
@@ -115,7 +123,7 @@
       <h2 class="font-display font-semibold text-lg text-navy mb-5">Payment</h2>
       <div class="bg-cream-dim rounded-xl p-4 mb-5 flex items-center justify-between">
         <span class="text-sm text-ink/60">Total due today</span>
-        <span class="font-display font-bold text-lg text-navy" id="payment-total">A${{ job_price }} AUD</span>
+        <span class="font-display font-bold text-lg text-navy" id="payment-total">A${{ job_price|money }} AUD</span>
       </div>
       <div class="rounded-xl border border-grey-line p-5 flex items-start gap-3">
         <span class="w-10 h-10 rounded-xl bg-indigo/10 flex items-center justify-center shrink-0"><i data-lucide="shield-check" class="w-5 h-5 text-indigo"></i></span>
@@ -138,7 +146,7 @@
     <div class="flex items-center justify-between mt-8 pt-6 border-t border-grey-line">
       <button type="button" id="wizard-back" class="btn btn-outline">Back</button>
       <button type="button" id="wizard-next" class="btn btn-primary">Continue</button>
-      <button type="button" id="wizard-submit" class="btn btn-accent hidden">{{ ('Pay A$' ~ job_price ~ ' & Publish') if stripe_enabled else 'Publish Job' }}</button>
+      <button type="button" id="wizard-submit" data-stripe="{{ '1' if stripe_enabled }}" class="btn btn-accent hidden">{{ ('Pay A$' ~ job_price|money ~ ' & Publish') if stripe_enabled else 'Publish Job' }}</button>
     </div>
   </form>
 </div>

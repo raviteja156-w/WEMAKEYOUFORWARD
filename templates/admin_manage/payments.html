@@ -1,0 +1,60 @@
+{% extends "admin_manage/_page.html" %}
+{% import "admin_manage/_ui.html" as ui %}
+{% block page_title %}Payments{% endblock %}
+{% block intro %}“Paid” means Stripe itself confirmed the payment to our server.{% endblock %}
+{% block manage %}
+{% if not webhook_ready %}
+<div class="card p-5 mb-6" role="alert">
+  <p class="font-semibold text-rose">Stripe messages are not connected on this server.</p>
+  <p class="text-sm text-ink/70 mt-1">Payments stay on “Waiting for Stripe” until STRIPE_WEBHOOK_SECRET is set.</p>
+</div>
+{% endif %}
+{% if not ready %}
+<div class="card p-5 mb-6" role="alert">
+  <p class="font-semibold text-rose">The database update is missing.</p>
+  <p class="text-sm text-ink/70 mt-1">Run supabase/migration_008_admin_control.sql in Supabase. Then this list works.</p>
+</div>
+{% else %}
+<div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 mb-6">
+  {% for currency, total, count in totals %}
+  <div class="card p-5">
+    <p class="text-xs font-semibold text-ink/60">Received this month ({{ currency }})</p>
+    <p class="font-display text-2xl font-bold text-navy mt-1">${{ total|money }}</p>
+    <p class="text-xs text-ink/60 mt-1">{{ count }} payment{{ '' if count == 1 else 's' }}, refunds taken off</p>
+  </div>
+  {% else %}
+  <div class="card p-5"><p class="text-xs font-semibold text-ink/60">Received this month</p><p class="font-display text-2xl font-bold text-navy mt-1">$0</p></div>
+  {% endfor %}
+</div>
+{{ ui.tabs(filters, which) }}
+<div class="card p-0 overflow-hidden">
+  <table class="nx-table nx-table-desktop w-full">
+    <thead><tr><th>Date</th><th>Who paid</th><th>What for</th><th>Amount</th><th>Status</th><th>Stripe number</th></tr></thead>
+    <tbody>
+    {% for p in rows %}
+      <tr>
+        <td class="whitespace-nowrap">{{ p.created_at|nice_date }}</td>
+        <td><span class="font-semibold text-navy">{{ p.who }}</span><br><span class="text-xs text-ink/60">{{ p.side }}{% if p.email %} · {{ p.email }}{% endif %}</span></td>
+        <td>{{ p.what }}<br><span class="text-xs text-ink/60">{{ p.kind_label }}</span></td>
+        <td class="whitespace-nowrap font-semibold text-navy">${{ p.amount|money }} {{ p.currency|upper }}{% if p.refunded_amount %}<br><span class="text-xs font-normal text-ink/60">${{ p.refunded_amount|money }} given back</span>{% endif %}</td>
+        <td><span class="chip whitespace-nowrap chip-{{ p.colour }}">{{ p.state }}</span></td>
+        <td class="text-xs text-ink/60 break-all">{{ p.reference }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <ul class="nx-table-mobile">
+    {% for p in rows %}
+    <li class="p-4 border-b border-grey-line space-y-1">
+      <div class="flex items-center justify-between gap-3"><span class="font-semibold text-navy">${{ p.amount|money }} {{ p.currency|upper }}</span><span class="chip whitespace-nowrap chip-{{ p.colour }}">{{ p.state }}</span></div>
+      <p class="text-sm text-navy break-words">{{ p.who }}</p>
+      <p class="text-xs text-ink/60 break-words">{{ p.what }} · {{ p.created_at|nice_date }}{% if p.refunded_amount %} · ${{ p.refunded_amount|money }} given back{% endif %}</p>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if not rows %}<p class="p-8 text-center text-sm text-ink/60">No payments here.</p>{% endif %}
+</div>
+{{ ui.pager(page, pages, {'show': which}) }}
+<p class="text-xs text-cream/60 mt-5">Refunds are made in Stripe and appear here by themselves. A refund does not take a job ad offline: do that on the Jobs page. “Older record” means the payment was saved before Stripe confirmations were recorded.</p>
+{% endif %}
+{% endblock %}
