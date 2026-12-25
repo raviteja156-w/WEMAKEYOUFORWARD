@@ -74,6 +74,7 @@
         ${line('Applied for', c.job_title)}${line('Applied on', c.applied_date)}${line('Email', c.email)}
         ${c.location ? line('Location', c.location) : ''}${line('Experience', c.experience)}
         <div><span class="text-ink/50 block mb-1.5">Skills</span><div class="flex flex-wrap gap-1.5">${c.skills.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div></div>
+        ${c.answers.map((x) => text(esc(x.q), x.a + (x.want && x.want !== x.a ? ` (you hoped for: ${x.want})` : ''))).join('')}
         ${text('Cover note', c.cover_note)}${text('Your feedback', c.feedback)}
         ${c.has_cv ? `<a class="btn btn-outline btn-sm" href="/employer/applicants/${c.id}/cv"><i data-lucide="download" class="w-4 h-4"></i>Download CV</a>` : '<p class="text-xs text-ink/50">This candidate has not uploaded a CV file.</p>'}
       </div>`;

@@ -1,10 +1,7 @@
 import click
-import hashlib
 import os
-import re
 import secrets
 import time
-import unicodedata
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -34,6 +31,9 @@ import inbox
 import job_alerts
 import payments
 import price_plans
+import questions
+import reviews
+import salary_guide
 import admin_auth
 import admin_manage
 import admin_routes
@@ -45,6 +45,7 @@ import validators as v
 import excel_service
 import security
 import seeker_store as store
+from reviews import company_key as _slug
 from employer_auth import current_company, current_employer, employer_required
 from seeker_auth import current_seeker, seeker_required
 
@@ -92,6 +93,7 @@ app.register_blueprint(account.bp)
 app.register_blueprint(billing.bp)
 app.register_blueprint(inbox.bp)
 app.register_blueprint(job_alerts.api_bp)
+app.register_blueprint(reviews.bp)
 
 
 ADMIN_PATH = admin_auth.url_path()      # secret admin URL prefix (see admin_auth.py)
@@ -164,6 +166,7 @@ app.add_template_filter(price_plans.period, "period")
 app.add_template_filter(price_plans.split_soon, "split_soon")
 app.add_template_filter(au_time.label, "nice_date")
 app.add_template_filter(au_time.day, "date_input")
+app.add_template_filter(_slug, "company_key")
 
 
 @app.template_filter("posted_label")
@@ -338,17 +341,10 @@ def jobs():
     )
 
 
-def _slug(name):
-    """Company name -> web address part. Names without Latin letters get a short stable code instead."""
-    text = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
-    return slug or "company-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]
-
-
-def hiring_companies():
-    """Companies with at least one live job, most open roles first. Built from real jobs only."""
+def _companies(jobs):
+    """The companies behind these jobs, most open roles first."""
     found = {}
-    for j in data.live_jobs():
+    for j in jobs:
         item = found.setdefault(_slug(j["company"]), {
             "slug": _slug(j["company"]), "name": j["company"], "initials": j["company_initials"],
             "color": j["company_color"], "industry": j["industry"], "location": j["location"], "jobs": []})
@@ -358,17 +354,39 @@ def hiring_companies():
     return sorted(found.values(), key=lambda c: (-c["open_roles"], c["name"].lower()))
 
 
+def hiring_companies():
+    """Companies with at least one live job, most open roles first. Built from real jobs only."""
+    return _companies(data.live_jobs())
+
+
 @app.route("/companies")
 def companies():
-    return render_template("companies.html", companies=hiring_companies())
+    return render_template("companies.html", companies=hiring_companies(), ratings=reviews.all_ratings())
 
 
 @app.route("/companies/<slug>")
 def company_jobs(slug):
     company = next((c for c in hiring_companies() if c["slug"] == slug), None)
+    shown, me = reviews.published(slug), current_seeker()
+    may_review = bool(me and shown is not None and reviews.applied_company(me["id"], slug))
+    if not company and (shown or may_review):           # nothing open right now, but its reviews stay
+        company = next(iter(_companies(j for j in data.all_jobs() if j["status"] == job_store.EXPIRED
+                                       and _slug(j["company"]) == slug)), None)
     if not company:
         return render_template("404.html"), 404
-    return render_template("company_jobs.html", company=company, jobs=company["jobs"], salary_label=data.salary_label)
+    return render_template("company_jobs.html", company=company, jobs=[j for j in company["jobs"] if job_store.is_live(j)],
+                           salary_label=data.salary_label, reviews=shown, rating=reviews.summary(shown),
+                           may_review=may_review, my_review=reviews.own(me["id"], slug) if may_review else None,
+                           ratings=reviews.RATINGS, limits=(reviews.MAX_TITLE, reviews.MIN_BODY, reviews.MAX_BODY))
+
+
+@app.get("/salary-guide")
+def salary_guide_page():
+    words = v.clean_text(request.args.get("q"), 60)
+    chosen = {key: request.args.get(key, "") for key in salary_guide.GROUPS}
+    chosen = {key: value if value in salary_guide.GROUPS[key][1] else "" for key, value in chosen.items()}
+    return render_template("salary_guide.html", guide=salary_guide.build(words, **chosen), words=words, chosen=chosen,
+                           options=salary_guide.GROUPS, min_ads=salary_guide.MIN_ADS)
 
 
 # ------------------------------------------- legal, contact, search engines --
@@ -410,7 +428,7 @@ def robots_txt():
 
 @app.get("/sitemap.xml")
 def sitemap_xml():
-    paths = [url_for(n) for n in ("index", "jobs", "companies", "career_resources", "contact", "privacy", "terms")]
+    paths = [url_for(n) for n in ("index", "jobs", "companies", "salary_guide_page", "career_resources", "contact", "privacy", "terms")]
     live = data.live_jobs()
     paths += [url_for("company_jobs", slug=s) for s in sorted({_slug(j["company"]) for j in live})]
     paths += [url_for("job_details", job_id=j["id"]) for j in live]
@@ -458,6 +476,7 @@ def job_details(job_id):
     return render_template("job_details.html", job=job, is_saved=is_saved, has_applied=has_applied,
                            similar=similar, profile_percent=percent, cv=cv, salary_label=data.salary_label,
                            closes=store.format_date(job["closing_date"]),
+                           rating=reviews.summary(reviews.published(_slug(job["company"]))),
                            report_reasons=seeker_portal.REPORT_REASONS)
 
 
@@ -513,7 +532,8 @@ def employer_dashboard():
 def post_job():
     return render_template("post_job.html", industries=data.INDUSTRIES, job_types=data.JOB_TYPES,
                             work_modes=data.WORK_MODES, experience_levels=data.EXPERIENCE_LEVELS,
-                            locations=data.LOCATIONS, closing_limits=excel_service.closing_limits())
+                            locations=data.LOCATIONS, closing_limits=excel_service.closing_limits(),
+                            max_questions=questions.MAX_QUESTIONS)
 
 
 # --- Worldwide candidate search (employers) -------------------------------------
@@ -683,8 +703,14 @@ def api_post_job():
     job, issues = excel_service.normalize_job(payload)
     if issues:
         return jsonify({"ok": False, "error": " ".join(issues), "issues": issues}), 400
-    return jsonify({"ok": True, "job_id": job_store.create_job(
-        job_store.draft_row(current_employer(), current_company(), job))})
+    row = job_store.draft_row(current_employer(), current_company(), job)
+    try:
+        asked = questions.clean(payload.get("questions") or [])
+    except questions.QuestionError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    if asked:
+        row["questions"] = asked
+    return jsonify({"ok": True, "job_id": job_store.create_job(row)})
 
 
 @app.post("/api/checkout")

@@ -6,6 +6,7 @@ Supabase SQL editor before starting the app (fresh installs: supabase/schema.sql
 import logging
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
+from itertools import combinations
 
 from flask import g, has_app_context
 
@@ -14,6 +15,7 @@ import auth_common
 import cv_files
 from db import get_db, schema_missing
 import encryption
+import questions
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +29,7 @@ JOB_COLUMNS = ("employer_id", "is_demo", "title", "company", "company_initials",
                "type", "mode", "experience", "industry", "salary_min", "salary_max", "tags", "closing_date",
                "featured", "urgent", "status", "views", "about_role", "responsibilities", "requirements",
                "benefits", "about_company", "package", "live_from", "live_until",
-               "published_at")
+               "published_at", "questions")
 PAID_TIME = ("live_from", "live_until")     # columns added by migration_008_admin_control
 DEFAULT_DAYS = 30                           # one job post, unless the price the employer chose says otherwise
 RENEW_WINDOW_DAYS = 7                       # an employer can pay for more time in the last week, or after the end
@@ -89,7 +91,7 @@ def _ends_at(job):
 
 def _shape(row, counts):
     job = dict(row)
-    for key in ("tags", "responsibilities", "requirements", "benefits"):
+    for key in ("tags", "responsibilities", "requirements", "benefits", "questions"):
         job[key] = _as_list(job.get(key))
     ends = _ends_at(job)
     job["ends_at"] = ends.isoformat() if ends else None
@@ -183,7 +185,7 @@ def _load_jobs():
 
 def _copy(job):
     out = dict(job)
-    for key in ("tags", "responsibilities", "requirements", "benefits"):
+    for key in ("tags", "responsibilities", "requirements", "benefits", "questions"):
         if isinstance(out.get(key), list):
             out[key] = list(out[key])
     return out
@@ -244,18 +246,17 @@ def jobs_for_employer(employer):
 
 
 def _write_job(values, run):
-    """run(values); again without the newest columns when one of the migration_008 files has not been run yet. A missing
+    """run(values); again without the newest columns when a migration file (008 or 009) has not been run yet. A missing
     column must never stop a paid job."""
-    for left_out in ((), ("published_at",), PAID_TIME, PAID_TIME + ("published_at",)):
-        if left_out and not set(left_out) & set(values):
-            continue
+    newest = [group for group in (("questions",), ("published_at",), PAID_TIME) if set(group) & set(values)]
+    for left_out in (sum(some, ()) for n in range(len(newest) + 1) for some in combinations(newest, n)):
         try:
             return run({k: v for k, v in values.items() if k not in left_out})
         except Exception as exc:
             if not schema_missing(exc):
                 raise
             error = exc
-            log.error("A column of the jobs table is missing - run both supabase/migration_008 files")
+            log.error("A column of the jobs table is missing - run the supabase/migration_008 and 009 files")
     raise error
 
 
@@ -512,6 +513,8 @@ def candidates_for_employer(employer):
                 "applied_date": str(a.get("applied_at") or "")[:10],
                 "stage": a.get("stage") or "New",
                 "cover_note": a.get("cover_note", ""),
+                "answers": a.get("answers") or [],
+                "wanted": questions.wanted(a.get("answers") or []),
                 "interview_at": a.get("interview_at") or "",
                 "interview_details": a.get("interview_details") or "",
                 "feedback": a.get("feedback") or "",

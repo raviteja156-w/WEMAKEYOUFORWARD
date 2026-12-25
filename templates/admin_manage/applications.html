@@ -8,7 +8,7 @@
 </select>
 {% endmacro %}
 {% macro remove(a) %}<button type="button" class="btn btn-outline btn-sm !text-rose" data-admin-post="/api/admin/applications/{{ a.id }}/delete" data-confirm="Delete this application? The person and the employer no longer see it. This cannot be undone.">Delete</button>{% endmacro %}
-{% macro note(a) %}{% if a.cover_note %}<details class="text-xs text-ink/70 mt-1"><summary class="cursor-pointer">Cover note</summary><p class="whitespace-pre-line break-words mt-1">{{ a.cover_note }}</p></details>{% endif %}{% endmacro %}
+{% macro note(a) %}{% if a.answers %}<details class="text-xs text-ink/70 mt-1"><summary class="cursor-pointer">Answers</summary>{% for x in a.answers %}<p class="break-words mt-1">{{ x.q }}<br><strong class="text-navy">{{ x.a }}</strong></p>{% endfor %}</details>{% endif %}{% if a.cover_note %}<details class="text-xs text-ink/70 mt-1"><summary class="cursor-pointer">Cover note</summary><p class="whitespace-pre-line break-words mt-1">{{ a.cover_note }}</p></details>{% endif %}{% endmacro %}
 {% block manage %}
 <div class="grid md:grid-cols-2 gap-4 mb-6">
   <form method="post" action="{{ admin_base }}/find-seeker" class="card p-5 flex flex-wrap items-end gap-3">

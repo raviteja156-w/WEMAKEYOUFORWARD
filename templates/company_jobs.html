@@ -28,7 +28,7 @@
             </h1>
 
             <p class="text-sm text-cream/50 mt-1">
-                {{ company.industry }} · {{ company.location }}
+                {{ company.industry }} · {{ company.location }}{% if rating %} · <a class="nx-link" href="#reviews">★ {{ rating.average }} ({{ rating.count }})</a>{% endif %}
             </p>
         </div>
     </div>
@@ -125,10 +125,13 @@
 
     {% endif %}
 
+    {% if reviews is not none %}{% include "_reviews.html" %}{% endif %}
+
 </div>
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/company-reviews.js') }}"></script>
 <script>
 (function () {
     "use strict";

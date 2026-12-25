@@ -1,5 +1,6 @@
 {% extends "admin_manage/_page.html" %}
 {% import "admin_manage/_ui.html" as ui %}
+{% import "_questions.html" as questions_ui %}
 {% block page_title %}{{ 'Edit job' if job.id else 'Add a job' }}{% endblock %}
 {% block intro %}{% if job.id %}Job no. {{ job.id }}{% else %}No payment is taken for jobs you add here.{% endif %}{% endblock %}
 {% block top_action %}<a href="{{ admin_base }}/jobs" class="btn btn-outline">Back to jobs</a>{% endblock %}
@@ -35,7 +36,10 @@
   {{ ui.area('benefits', 'benefits', 'Benefits', (job.benefits or [])|join('\n'), 3, 'one per line') }}
   {{ ui.input('tags', 'tags', 'Skills', (job.tags or [])|join(', '), hint='with commas between') }}
   {{ ui.area('about_company', 'about_company', 'About the company', job.about_company, 3) }}
+  {{ questions_ui.editor(job.questions or [], max_questions) }}
   {{ ui.error() }}
   <button class="btn btn-primary" type="submit">{{ 'Save job' if job.id else 'Add job' }}</button>
 </form>
 {% endblock %}
+{% block scripts %}{{ super() }}
+<script src="{{ url_for('static', filename='js/questions.js') }}"></script>{% endblock %}

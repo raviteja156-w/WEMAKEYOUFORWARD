@@ -94,6 +94,7 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
       ['Salary', salary], ['Closing date', fd.get('closing_date') || '30 days after payment'], ['Key skills', fd.get('skills')],
       ['Description', fd.get('description')], ['Responsibilities', fd.get('responsibilities')],
       ['Requirements', fd.get('requirements')], ['Benefits', fd.get('benefits')],
+      ['Questions', JSON.parse(fd.get('questions') || '[]').map((q) => q.text + (q.kind === 'yesno' && q.want ? ` (you hope for: ${q.want})` : '')).join('\n')],
     ];
     box.innerHTML = '';
     rows.forEach(([k, v]) => {

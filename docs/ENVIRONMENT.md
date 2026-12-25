@@ -65,6 +65,7 @@ No secrets. `AZURE_DEPLOY_ENABLED` (`true` switches deployment on), `AZURE_WEBAP
 1. SQL Editor: run `supabase/migration_007_storage_and_shared_state.sql`, then `supabase/migration_008_messages_alerts.sql`,
    then `supabase/migration_008_admin_control.sql`. The site starts without the 008 files, but messages, notifications, job
    alerts, interview times (messages_alerts), editable prices and full payment details (admin_control) need them.
+   Then `supabase/migration_009_questions_reviews.sql` (questions for applicants, company reviews).
 2. Authentication -> URL Configuration: Site URL = `PUBLIC_BASE_URL`; Redirect URLs:
    `/seeker/reset`, `/employer/reset`, `/seeker/google/callback`, `/employer/google/callback` on that domain.
 3. Optional, safer against email scanners that open links: Authentication -> Emails -> Reset password, use

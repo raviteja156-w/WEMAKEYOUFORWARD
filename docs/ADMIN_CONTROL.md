@@ -36,6 +36,8 @@ If the website goes live first, it keeps working, but payments cannot be listed 
 | Applications: delete | Remove one application | `applications.manage` | yes |
 | Prices | Create, edit, switch on or off, delete | `prices.manage` | yes |
 | Website texts | Home, contact and footer, announcement, privacy, terms | `content.manage` | yes |
+| Reviews | Read, publish, hide company reviews | `reviews.manage` | no |
+| Reviews: delete | Remove a review | `reviews.manage` | yes |
 
 The main admin has every permission. Other admins need the new ones ticked on the Administrators page.
 
@@ -50,6 +52,11 @@ The main admin has every permission. Other admins need the new ones ticked on th
 - **Paid, but the job is not online** means Stripe took the money but publishing failed. Stripe keeps trying for about 3 days.
 - A refund made in Stripe appears on the Payments page. It does not take the job ad offline.
 - Website texts are plain text. HTML and code are shown as text and never run.
+
+- Company reviews (`supabase/migration_009_questions_reviews.sql` needed): only people who applied to the company can write
+  one. It is shown after an admin publishes it, without the writer's name. A changed review waits for the admin again.
+  When someone reports a review, it appears under the reports on the dashboard.
+- Questions for applicants: change them on the job's edit page. Answers already given keep the old wording.
 
 ## For developers
 

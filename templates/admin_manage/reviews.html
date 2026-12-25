@@ -1,0 +1,26 @@
+{% extends "admin_manage/_page.html" %}
+{% import "admin_manage/_ui.html" as ui %}
+{% block page_title %}Company reviews{% endblock %}
+{% block intro %}Visitors see a review only after you publish it. The company never sees who wrote it.{% endblock %}
+{% block manage %}
+{{ ui.tabs(filters, which) }}
+<div class="space-y-3">
+  {% for r in rows %}
+  <article class="card p-5">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="font-semibold text-navy break-words">{{ r.company }} <span class="chip {{ {'Published': 'chip-mint', 'Waiting': 'chip-amber'}.get(r.status, 'chip-grey') }}">{{ filters[r.status] }}</span></p>
+      <p class="text-xs text-ink/60">No. {{ r.id }} · {{ r.updated_at|nice_date }}</p>
+    </div>
+    <p class="text-sm text-navy mt-2">{{ r.rating }} of 5 – {{ ratings[r.rating] }}</p>
+    <p class="font-semibold text-navy mt-2 break-words">{{ r.title }}</p>
+    <p class="text-sm text-ink/70 whitespace-pre-line break-words mt-1">{{ r.body }}</p>
+    <div class="flex flex-wrap gap-2 mt-4">
+      {% if r.status != 'Published' %}<button type="button" class="btn btn-primary btn-sm" data-admin-post="/api/admin/reviews/{{ r.id }}/status" data-body='{"status": "Published"}'>Publish</button>{% endif %}
+      {% if r.status != 'Hidden' %}<button type="button" class="btn btn-outline btn-sm" data-admin-post="/api/admin/reviews/{{ r.id }}/status" data-body='{"status": "Hidden"}'>Hide</button>{% endif %}
+      <button type="button" class="btn btn-outline btn-sm !text-rose" data-admin-post="/api/admin/reviews/{{ r.id }}/delete" data-confirm="Delete this review for good?">Delete</button>
+    </div>
+  </article>
+  {% else %}<p class="card p-8 text-center text-sm text-ink/60">No reviews here.</p>{% endfor %}
+</div>
+{{ ui.pager(page, pages, {'show': which}) }}
+{% endblock %}

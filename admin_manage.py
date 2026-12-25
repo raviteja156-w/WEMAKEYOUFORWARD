@@ -1,4 +1,4 @@
-"""Admin pages and APIs: payments, plans, jobs, applications, prices and website texts.
+"""Admin pages and APIs: payments, plans, jobs, applications, prices, website texts and company reviews.
 
 Pages live under the secret admin address. APIs live under /api/admin/ and are protected in app.guard_admin_area():
 signed-in admin, CSRF token, the permission in API_RULES and - where the second value is True - a fresh passkey check.
@@ -17,12 +17,14 @@ import data
 import job_store
 import payments
 import price_plans
+import questions
+import reviews
 import site_content
 from db import schema_missing
 
 log = logging.getLogger(__name__)
 
-RUN_SQL = "The database update is missing. Run supabase/migration_008_admin_control.sql in Supabase first."
+RUN_SQL = "The database update is missing. Run the newest files of the supabase folder in Supabase first (migration_008, 009)."
 
 # endpoint -> (permission, fresh passkey check needed)
 API_RULES = {
@@ -36,6 +38,8 @@ API_RULES = {
     "adminmanage.api_price_delete": ("prices.manage", True),
     "adminmanage.api_content_save": ("content.manage", True),
     "adminmanage.api_content_reset": ("content.manage", True),
+    "adminmanage.api_review_status": ("reviews.manage", False),
+    "adminmanage.api_review_delete": ("reviews.manage", True),
 }
 
 
@@ -147,7 +151,8 @@ def create_blueprint(admin_path):
     def _job_form(job):
         return show("job_form", job=job or {}, employers=rec.employer_choices(), statuses=rec.JOB_STATUSES,
                     job_types=data.JOB_TYPES, work_modes=data.WORK_MODES, levels=data.EXPERIENCE_LEVELS,
-                    industries=data.INDUSTRIES, default_days=job_store.DEFAULT_DAYS)
+                    industries=data.INDUSTRIES, default_days=job_store.DEFAULT_DAYS,
+                    max_questions=questions.MAX_QUESTIONS)
 
     @page("/jobs/new", "jobs.edit")
     def job_new():
@@ -171,6 +176,13 @@ def create_blueprint(admin_path):
     def prices_page():
         return show("prices", rows=price_plans.plans(include_off=True, fresh=True), max_days=price_plans.MAX_DAYS)
 
+    @page("/reviews", "reviews.manage")
+    def reviews_page():
+        which, number = request.args.get("show", reviews.WAITING), _page_number()
+        rows, total = reviews.admin_page(which, number)
+        return show("reviews", rows=rows, total=total, page=number, pages=rec.pages(total), which=which,
+                    filters={**reviews.STATUSES, "": "All"}, ratings=reviews.RATINGS)
+
     @page("/content", "content.manage")
     def content_page():
         return show("content", groups=site_content.GROUPS, changed=site_content.changed)
@@ -183,6 +195,19 @@ def create_blueprint(admin_path):
                     changed=site_content.changed(group))
 
     # -------------------------------------------------------------- APIs --
+    @api("/reviews/<int:review_id>/status")
+    def api_review_status(form, review_id):
+        status = form.get("status")
+        if status not in (reviews.PUBLISHED, reviews.HIDDEN):
+            raise rec.FormError("Choose Publish or Hide.", "status")
+        _note(review_status=status)
+        return reviews.set_status(review_id, status) and {
+            "message": "The review is online." if status == reviews.PUBLISHED else "The review is hidden."}
+
+    @api("/reviews/<int:review_id>/delete")
+    def api_review_delete(form, review_id):
+        return reviews.delete(review_id) and {"message": "Review deleted."}
+
     @api("/jobs")
     def api_job_create(form):
         job_id = rec.save_job(form)
