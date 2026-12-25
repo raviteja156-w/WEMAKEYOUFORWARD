@@ -55,8 +55,9 @@
           <input required min="0" max="10000000" aria-label="Salary max" name="salary_max" type="number" step="any" placeholder="95000" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
         </div>
         <div class="sm:col-span-2">
-          <label class="text-sm font-medium text-navy block mb-1.5" for="closing-date">Closing date <span class="text-ink/40 font-normal">(optional, if you want to stop before 30 days)</span></label>
-          <input id="closing-date" name="closing_date" type="date" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo sm:w-1/2">
+          <label class="text-sm font-medium text-navy block mb-1.5" for="closing-date">Closing date <span class="text-ink/40 font-normal">(optional, {{ closing_limits[1]|nice_date }} at the latest)</span></label>
+          <input id="closing-date" name="closing_date" type="date" min="{{ closing_limits[0] }}" max="{{ closing_limits[1] }}" aria-describedby="closing-help" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo sm:w-1/2">
+          <p id="closing-help" class="text-xs text-ink/50 mt-1">Your job is online for the days you pay for. Leave this empty to use all of them.</p>
         </div>
       </div>
     </div>
@@ -87,10 +88,10 @@
           <label class="text-sm font-medium text-navy block mb-1.5">Key skills <span class="text-ink/40 font-normal">(comma separated)</span></label>
           <input name="skills" type="text" placeholder="React, TypeScript, Figma" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo">
         </div>
-        {% for key, label in [('responsibilities', 'Responsibilities'), ('requirements', 'Requirements'), ('benefits', 'Benefits')] %}
+        {% for key, label, needed in [('responsibilities', 'Responsibilities', true), ('requirements', 'Requirements', true), ('benefits', 'Benefits', false)] %}
         <div class="sm:col-span-2">
-          <label class="text-sm font-medium text-navy block mb-1.5" for="job-{{ key }}">{{ label }} <span class="text-ink/40 font-normal">(optional, one per line)</span></label>
-          <textarea id="job-{{ key }}" name="{{ key }}" rows="3" class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo"></textarea>
+          <label class="text-sm font-medium text-navy block mb-1.5" for="job-{{ key }}">{{ label }} <span class="text-ink/40 font-normal">({{ 'required' if needed else 'optional' }}, one per line)</span></label>
+          <textarea id="job-{{ key }}" name="{{ key }}" rows="3" {{ 'required' if needed }} class="w-full text-sm border border-grey-line rounded-xl px-3 py-2.5 outline-none focus:border-indigo"></textarea>
         </div>
         {% endfor %}
       </div>
