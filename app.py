@@ -478,7 +478,7 @@ def seeker_dashboard():
 
 def _bulk_plans():
     return [{"id": p["id"], "name": p["name"], "price": p["price"], "days": p["days"]}
-            for p in price_plans.plans(price_plans.EMPLOYER)]
+            for p in price_plans.plans()]
 
 
 @app.route("/dashboard/employer")
@@ -498,6 +498,7 @@ def employer_dashboard():
         "experience_levels": data.EXPERIENCE_LEVELS, "unit_price": payments.job_price(),
         "plans": _bulk_plans(), "currency": data.JOB_POST_CURRENCY, "max_jobs": data.MAX_BULK_JOBS,
         "formats": list(excel_service.ALLOWED_EXTENSIONS), "stripe": payments.enabled(),
+        "closing": [d.isoformat() for d in excel_service.closing_limits()],
     }
     return render_template(
         "employer_dashboard.html", company=current_company(), my_jobs=my_jobs,
@@ -512,7 +513,7 @@ def employer_dashboard():
 def post_job():
     return render_template("post_job.html", industries=data.INDUSTRIES, job_types=data.JOB_TYPES,
                             work_modes=data.WORK_MODES, experience_levels=data.EXPERIENCE_LEVELS,
-                            locations=data.LOCATIONS)
+                            locations=data.LOCATIONS, closing_limits=excel_service.closing_limits())
 
 
 # --- Worldwide candidate search (employers) -------------------------------------

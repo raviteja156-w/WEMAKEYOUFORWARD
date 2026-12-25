@@ -560,7 +560,7 @@
     }
     parsedJobsList.forEach((job, idx) => {
       if (Array.isArray(job.skills)) job.skills = job.skills.join(', ');
-      ['responsibilities', 'requirements', 'benefits'].forEach((k) => { if (Array.isArray(job[k])) job[k] = job[k].join(', '); });
+      ['responsibilities', 'requirements', 'benefits'].forEach((k) => { if (Array.isArray(job[k])) job[k] = job[k].join('\n'); });
       const card = mkEl('div', { class: 'rounded-xl border border-white/10 bg-white/[0.02] p-3', 'data-job-card': String(idx) });
       const head = mkEl('div', { class: 'flex items-center justify-between mb-2' });
       head.appendChild(mkEl('span', { class: 'text-xs font-bold text-cream/70' }, `Job ${idx + 1}` + (job.row_number ? ` · from ${job.row_number}` : '')));
@@ -579,10 +579,17 @@
       grid.appendChild(fieldInput(job, idx, 'experience', 'Experience', 'select', BULK.experience_levels));
       grid.appendChild(fieldInput(job, idx, 'salary_min', 'Salary Min *', 'number'));
       grid.appendChild(fieldInput(job, idx, 'salary_max', 'Salary Max *', 'number'));
-      grid.appendChild(fieldInput(job, idx, 'closing_date', 'Closing Date', 'date'));
+      const closing = fieldInput(job, idx, 'closing_date', 'Closing Date', 'date');
+      const day = closing.querySelector('input');
+      if (day) [day.min, day.max] = BULK.closing;
+      grid.appendChild(closing);
       grid.appendChild(fieldInput(job, idx, 'skills', 'Key Skills', 'text'));
       const desc = fieldInput(job, idx, 'description', 'Job Description *', 'textarea'); desc.classList.add('col-span-2', 'md:col-span-4');
       grid.appendChild(desc);
+      [['responsibilities', 'Responsibilities *'], ['requirements', 'Requirements *']].forEach(([key, label]) => {
+        const box = fieldInput(job, idx, key, label, 'textarea'); box.classList.add('col-span-2');
+        grid.appendChild(box);
+      });
       card.appendChild(grid);
       card.appendChild(mkEl('div', { class: 'text-[11px] text-rose mt-2', 'data-issues': String(idx) }));
       list.appendChild(card);

@@ -202,7 +202,8 @@ class NexoraComprehensiveTestSuite(unittest.TestCase):
             "experience": "5+ years",
             "salary_min": 170000,
             "salary_max": 220000,
-            "skills": "Python, Cloud, Architecture"
+            "skills": "Python, Cloud, Architecture",
+            "responsibilities": "Run the platform", "requirements": "5 years of experience"
         }
         res_pjob = c_emp.post('/api/post-job', json=job_payload)
         self.assertEqual(res_pjob.status_code, 200)

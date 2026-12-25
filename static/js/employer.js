@@ -105,6 +105,8 @@ window.jobflexPayAndPublish = async function (pkg, jobId) {
   }
 
   function validateStep(step) {
+    // Only spaces is the same as empty.
+    form.querySelectorAll(`[data-step="${step}"] textarea`).forEach((el) => { if (!el.value.trim()) el.value = ''; });
     const invalid = [...form.querySelectorAll(`[data-step="${step}"] :is(input, textarea, select)`)]
       .find((el) => el.name !== 'title' && !el.checkValidity());
     if (step === 1) {
