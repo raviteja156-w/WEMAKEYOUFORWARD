@@ -194,12 +194,29 @@ class AdminAuthBase(unittest.TestCase):
         r = self.api(c, "/api/reauth/verify", {"credential": auth.get(opts["options"])})
         self.assertEqual(r.status_code, 200, r.get_json())
 
-    def invite(self, c, email="ops@jobflex.test", role="admin", permissions=("jobs.moderate",)):
+    def invite(self, c, email="ops@jobflex.test", role="admin", permissions=("jobs.moderate",), **times):
         r = self.api(c, "/api/admins/invite", {"name": "Ops Person", "email": email, "role": role,
-                                               "permissions": list(permissions)})
+                                               "permissions": list(permissions), **times})
         self.assertEqual(r.status_code, 200, r.get_json())
-        url = r.get_json()["invite_url"]
-        return "/" + url.split("/", 3)[3]
+        return r.get_json()["invite_url"]
+
+    def open_link(self, c, link):
+        """What the browser does: load the page (token stays after '#'), then send the token."""
+        path, token = ("/" + link.split("/", 3)[3]).split("#")
+        self.assertEqual(c.get(path).status_code, 200)
+        return self.api(c, "/api/invite/open", {"token": token}).status_code
+
+    def guest(self, boss, **kw):
+        c = self.client()
+        self.assertEqual(self.open_link(c, self.invite(boss, **kw)), 200)
+        auth, secret, _ = self.enroll(c)
+        return c, auth, secret, admin_auth.get_admin_by_email(kw.get("email", "ops@jobflex.test"))
+
+    def passkey_status(self, auth):
+        c = self.client()
+        c.get(self.base + "/login")
+        opts = self.api(c, "/api/login/options").get_json()
+        return self.api(c, "/api/login/passkey", {"credential": auth.get(opts["options"])}).status_code
 
     def dashboard_status(self, c):
         return c.get(self.base).status_code
@@ -337,7 +354,7 @@ class FutureAdministratorTests(AdminAuthBase):
         boss, boss_auth, boss_secret, _ = self.setup_super_admin()
         link = self.invite(boss)
         new = self.client()
-        self.assertEqual(new.get(link).status_code, 302)
+        self.assertEqual(self.open_link(new, link), 200)
         ops_auth, ops_secret, ops_codes = self.enroll(new)             # their own passkey + their own TOTP
         self.assertNotEqual(ops_secret, boss_secret)
         ops = admin_auth.get_admin_by_email("ops@jobflex.test")
@@ -359,21 +376,21 @@ class FutureAdministratorTests(AdminAuthBase):
         boss, *_ = self.setup_super_admin()
         link = self.invite(boss)
         first = self.client()
-        self.assertEqual(first.get(link).status_code, 302)
-        self.assertEqual(self.client().get(link).status_code, 410)     # opened elsewhere -> refused
+        self.assertEqual(self.open_link(first, link), 200)
+        self.assertEqual(self.open_link(self.client(), link), 410)     # opened elsewhere -> refused
         self.enroll(first)
-        self.assertEqual(self.client().get(link).status_code, 410)     # used
+        self.assertEqual(self.open_link(self.client(), link), 410)     # used
         link2 = self.invite(boss, email="late@jobflex.test")
         st = admin_store.get_store()
         rec = st.list("Invites", "i")[0]
         rec["expires"] = int(time.time()) - 1
         st.replace("Invites", "i", rec["_rk"], rec, rec["_etag"])
-        self.assertEqual(self.client().get(link2).status_code, 410)    # expired
+        self.assertEqual(self.open_link(self.client(), link2), 410)    # expired
 
     def test_21_deactivate_and_revoke_devices(self):
         boss, boss_auth, *_ = self.setup_super_admin()
         new = self.client()
-        new.get(self.invite(boss))
+        self.open_link(new, self.invite(boss))
         ops_auth, ops_secret, _ = self.enroll(new)
         ops = admin_auth.get_admin_by_email("ops@jobflex.test")
         self.assertEqual(self.api(boss, f"/api/admins/{ops['id']}/status", {"active": False}).status_code, 200)
@@ -392,13 +409,13 @@ class FutureAdministratorTests(AdminAuthBase):
 
     def test_22_public_registration_stays_closed_after_invites(self):
         boss, *_ = self.setup_super_admin()
-        self.client().get(self.invite(boss))
+        self.open_link(self.client(), self.invite(boss))
         self.assertEqual(self.client().get(self.base + "/setup").status_code, 403)
 
     def test_roles_and_privilege_escalation(self):
         boss, *_ = self.setup_super_admin()
         new = self.client()
-        new.get(self.invite(boss, permissions=["jobs.moderate"]))
+        self.open_link(new, self.invite(boss, permissions=["jobs.moderate"]))
         self.enroll(new)
         # Normal admin: no admin management, no deletions, no settings - enforced on the backend.
         self.assertEqual(new.get(self.base + "/admins").status_code, 403)
@@ -410,22 +427,18 @@ class FutureAdministratorTests(AdminAuthBase):
         self.assertEqual(new.post("/api/admin/settings/location-scope", json={"scope": "WORLD"}, headers=h).status_code, 403)
         with mock.patch("data.get_job", return_value={"id": 5, "status": "Review"}), mock.patch("job_store.update_job"):
             self.assertEqual(new.post("/api/admin/jobs/5/moderate", json={"action": "approve"}, headers=h).status_code, 200)
-        # A delegated admin manager can never create a Super Admin or grant permissions they lack.
-        mgr = self.client()
-        mgr.get(self.invite(boss, email="mgr@jobflex.test", permissions=["admins.manage", "jobs.moderate"]))
-        self.enroll(mgr)
-        self.assertEqual(self.api(mgr, "/api/admins/invite", {"name": "S", "email": "s@x.test", "role": "super_admin"}).status_code, 403)
-        self.assertEqual(self.api(mgr, "/api/admins/invite", {"name": "S", "email": "s@x.test", "permissions": ["users.manage"]}).status_code, 403)
+        # Managing admins can never be handed to a guest, not even by a main admin.
+        for path in ("/api/admins/invite", f"/api/admins/{admin_auth.get_admin_by_email('ops@jobflex.test')['id']}/access"):
+            r = self.api(boss, path, {"name": "S", "email": "s@x.test", "permissions": ["admins.manage"]})
+            self.assertEqual(r.status_code, 403)
         founder = admin_auth.get_admin_by_email("founder@jobflex.test")
-        self.assertEqual(self.api(mgr, f"/api/admins/{founder['id']}/status", {"active": False}).status_code, 403)
-        self.assertEqual(self.api(mgr, f"/api/admins/{founder['id']}/remove").status_code, 403)
         # Nobody can remove / demote / deactivate the last Super Admin.
         self.assertEqual(self.api(boss, f"/api/admins/{founder['id']}/remove").status_code, 403)   # self
 
     def test_reset_enrollment_issues_new_invite_and_kills_old_factors(self):
         boss, *_ = self.setup_super_admin()
         new = self.client()
-        new.get(self.invite(boss))
+        self.open_link(new, self.invite(boss))
         old_auth, old_secret, _ = self.enroll(new)
         ops = admin_auth.get_admin_by_email("ops@jobflex.test")
         r = self.api(boss, f"/api/admins/{ops['id']}/reset")
@@ -433,8 +446,176 @@ class FutureAdministratorTests(AdminAuthBase):
         self.assertEqual(self.dashboard_status(new), 302)
         self.assertEqual(admin_auth.list_credentials(ops["id"]), [])
         fresh = self.client()
-        self.assertEqual(fresh.get("/" + r.get_json()["invite_url"].split("/", 3)[3]).status_code, 302)
+        self.assertEqual(self.open_link(fresh, r.get_json()["invite_url"]), 200)
         self.enroll(fresh)
+
+
+# ===================================================================== timed links and access ==
+class TimedAccessTests(AdminAuthBase):
+    def setUp(self):
+        super().setUp()
+        self.boss, self.boss_auth, self.boss_secret, _ = self.setup_super_admin()
+
+    def at(self, seconds):
+        real = time.time
+        return mock.patch.object(admin_auth, "now_ts", lambda: int(real()) + int(seconds))
+
+    def test_link_time_choices(self):
+        for choice, ok_after, dead_after in (("5m", 290, 301), ("1d", 86000, 86401)):
+            with self.subTest(choice):
+                link = self.invite(self.boss, email=f"a{choice}@x.test", link_time=choice)
+                with self.at(dead_after):
+                    self.assertEqual(self.open_link(self.client(), link), 410)
+                with self.at(ok_after):
+                    self.assertEqual(self.open_link(self.client(), link), 200)
+        link = self.invite(self.boss, email="p@x.test", link_time="permanent")
+        with self.at(400 * 86400):
+            self.assertEqual(self.open_link(self.client(), link), 200)
+            self.assertEqual(self.open_link(self.client(), link), 410)         # no time limit, but still one use
+
+    def test_default_is_5_minutes_and_12_hours_and_unknown_times_are_refused(self):
+        link = self.invite(self.boss)
+        self.assertEqual(admin_auth.get_admin_by_email("ops@jobflex.test")["access"], "12h")
+        with self.at(301):
+            self.assertEqual(self.open_link(self.client(), link), 410)
+        for bad in ({"link_time": "10y"}, {"access_time": "forever"}, {"access_time": 5}):
+            r = self.api(self.boss, "/api/admins/invite", {"name": "x", "email": "bad@x.test", **bad})
+            self.assertEqual(r.status_code, 400)
+        self.assertIsNone(admin_auth.get_admin_by_email("bad@x.test"))
+
+    def test_opened_link_gives_30_minutes_to_finish_2fa(self):
+        c = self.client()
+        self.open_link(c, self.invite(self.boss))
+        self.assertEqual(self.dashboard_status(c), 302)                        # the link alone gives no access
+        with self.at(10 * 60):
+            self.assertEqual(c.get(self.base + "/enroll").status_code, 200)
+        with self.at(31 * 60):
+            self.assertEqual(c.get(self.base + "/enroll").status_code, 410)
+
+    def test_guest_logged_out_after_12_or_24_hours_and_cannot_return(self):
+        for mode, hours in (("12h", 12), ("24h", 24)):
+            with self.subTest(mode):
+                c, auth, secret, _ = self.guest(self.boss, email=f"g{mode}@x.test", access_time=mode)
+                with self.at(hours * 3600 - 60):
+                    self.assertEqual(self.dashboard_status(c), 200)            # no idle logout inside their time
+                    self.assertEqual(self.passkey_status(auth), 200)
+                with self.at(hours * 3600 + 5):
+                    self.assertEqual(self.passkey_status(auth), 403)
+                    self.assertEqual(self.dashboard_status(c), 302)
+
+    def test_logging_in_again_does_not_extend_the_time(self):
+        _, auth, secret, guest = self.guest(self.boss)
+        until = guest["access_until"]
+        self.time_passes("ops@jobflex.test")
+        c = self.login(auth, secret)
+        self.assertEqual(admin_auth.get_admin(guest["id"])["access_until"], until)
+        with self.at(12 * 3600 + 5):
+            self.assertEqual(self.dashboard_status(c), 302)
+
+    def test_permanent_guest_ends_after_7_unused_days(self):
+        c, auth, *_ = self.guest(self.boss, access_time="permanent")
+        with self.at(6 * 86400):
+            self.assertEqual(self.dashboard_status(c), 200)
+        with self.at(14 * 86400):
+            self.assertEqual(self.dashboard_status(c), 302)
+            self.assertEqual(self.passkey_status(auth), 200)                   # can sign in again with both factors
+
+    def test_missing_end_time_fails_closed(self):
+        c, _, _, guest = self.guest(self.boss)
+        admin_auth.update_admin(guest["id"], lambda a: a.update(access_until=None))
+        self.assertEqual(self.dashboard_status(c), 302)
+
+    def test_main_admin_expires_link_at_any_time(self):
+        for opened in (False, True):
+            with self.subTest(opened=opened):
+                email = f"c{opened}@x.test".lower()
+                link, c = self.invite(self.boss, email=email, link_time="permanent"), self.client()
+                if opened:
+                    self.assertEqual(self.open_link(c, link), 200)
+                target = admin_auth.get_admin_by_email(email)
+                self.assertEqual(self.api(self.boss, f"/api/admins/{target['id']}/cancel-link").status_code, 200)
+                self.assertEqual(self.open_link(self.client(), link), 410)
+                self.assertEqual(self.api(c, "/api/enroll/passkey/options").status_code, 410)
+
+    def test_main_admin_logs_out_or_ends_access_now(self):
+        c, auth, secret, guest = self.guest(self.boss)
+        url = f"/api/admins/{guest['id']}"
+        self.assertEqual(self.api(self.boss, url + "/sign-out").status_code, 200)
+        self.assertEqual(self.dashboard_status(c), 302)
+        self.time_passes("ops@jobflex.test")
+        c = self.login(auth, secret)
+        self.assertEqual(self.api(self.boss, url + "/status", {"active": False}).status_code, 200)
+        self.assertEqual(self.dashboard_status(c), 302)
+        self.assertEqual(self.passkey_status(auth), 403)
+
+    def test_change_login_time(self):
+        c, _, _, guest = self.guest(self.boss)
+        url = f"/api/admins/{guest['id']}/access-time"
+        self.assertEqual(self.api(self.boss, url, {"access_time": "99h"}).status_code, 400)
+        self.assertEqual(self.api(self.boss, url, {"access_time": "24h"}).status_code, 200)
+        with self.at(13 * 3600):
+            self.assertEqual(self.dashboard_status(c), 200)
+        with self.at(24 * 3600 + 5):
+            self.assertEqual(self.dashboard_status(c), 302)
+
+    def test_guest_cannot_use_any_admin_management(self):
+        c, _, _, guest = self.guest(self.boss, permissions=[p for p in admin_auth.PERMISSIONS if p != "admins.manage"])
+        admin_auth.update_admin(guest["id"], lambda a: a["permissions"].append("admins.manage"))   # even if it got stored
+        self.assertEqual(c.get(self.base + "/admins").status_code, 403)
+        for path in ("invite", f"{guest['id']}/access-time", f"{guest['id']}/access", f"{guest['id']}/status"):
+            self.assertEqual(self.api(c, "/api/admins/" + path, {"access_time": "permanent"}).status_code, 403)
+
+    def test_two_main_admins_at_most(self):
+        r = self.api(self.boss, "/api/admins/invite", {"name": "B", "email": "b@x.test", "role": "super_admin",
+                                                       "link_time": "permanent"})
+        self.assertEqual(r.status_code, 400)
+        second, _, _, rec = self.guest(self.boss, email="b@x.test", role="super_admin")
+        self.assertEqual((rec["role"], rec["access"], rec["access_until"]), ("super_admin", None, None))
+        self.assertEqual(second.get(self.base + "/admins").status_code, 200)
+        for c in (self.boss, second):
+            r = self.api(c, "/api/admins/invite", {"name": "C", "email": "c@x.test", "role": "super_admin"})
+            self.assertEqual(r.status_code, 409)
+        self.assertIsNone(admin_auth.get_admin_by_email("c@x.test"))
+        *_, guest = self.guest(second)                                         # both can create guest links
+        r = self.api(self.boss, f"/api/admins/{guest['id']}/access", {"role": "super_admin"})
+        self.assertEqual(r.status_code, 409)                                   # a guest can never be promoted
+        with self.at(31 * 60):
+            self.assertEqual(self.dashboard_status(second), 302)               # main admins keep the short idle limit
+
+    def test_creating_and_cancelling_links_needs_fresh_passkey(self):
+        *_, guest = self.guest(self.boss)
+        st, rec = self.session_rec(self.boss)
+        rec["reauth_at"] = 0
+        st.replace("Sessions", "s", rec["_rk"], rec, rec["_etag"])
+        for path in ("invite", "x/cancel-link", f"{guest['id']}/sign-out", f"{guest['id']}/access-time"):
+            self.assertTrue(self.api(self.boss, "/api/admins/" + path).get_json().get("reauth_required"), path)
+
+    def test_token_stays_out_of_server_urls_and_pages_are_not_cached(self):
+        link = self.invite(self.boss)
+        path, token = link.split("#")
+        self.assertTrue(path.endswith("/invite"))
+        self.assertGreaterEqual(len(token), 43)
+        dump = json.dumps(admin_store.get_store().list("Invites", "i"))
+        self.assertNotIn(token, dump)
+        r = self.boss.get(self.base + "/admins")
+        self.assertEqual((r.headers["Cache-Control"], r.headers["Referrer-Policy"]), ("no-store", "same-origin"))
+        self.assertNotIn(token, r.get_data(as_text=True))
+
+    def test_guest_cookie_ends_with_the_access_time(self):
+        c, *_ = self.guest(self.boss)
+        cookie = c.get_cookie("jf_admin")
+        self.assertTrue(0 < cookie.max_age <= 12 * 3600)
+        self.assertTrue(cookie.http_only)
+        self.assertIsNone(self.boss.get_cookie("jf_admin").max_age)
+
+    def test_admins_page_shows_state_and_buttons(self):
+        self.guest(self.boss)
+        self.invite(self.boss, email="late@x.test")
+        page = self.boss.get(self.base + "/admins").get_data(as_text=True)
+        for text in ("Logged in", "Log out now", "End access now", "Link open", "Expire link now"):
+            self.assertIn(text, page)
+        with self.at(301):
+            self.assertIn("Link expired", self.boss.get(self.base + "/admins").get_data(as_text=True))
 
 
 # ============================================================================ login security ==

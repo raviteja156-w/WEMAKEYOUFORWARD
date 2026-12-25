@@ -1,9 +1,9 @@
 """Admin authentication pages and APIs, mounted under the secret admin URL (/<ADMIN_URL_PATH>/...).
 
 Pages                                   APIs (JSON POST, CSRF header + same-origin required)
-  /setup     one-time first Super Admin   /api/login/{options,passkey,totp,recovery}
+  /setup     one-time first main admin   /api/login/{options,passkey,totp,recovery}
   /login     passkey + TOTP sign-in       /api/recover/lost-passkey
-  /invite/<token>  invited admin          /api/enroll/{passkey/options,passkey/verify,totp/verify}
+  /invite    access link (token after #)  /api/enroll/{passkey/options,passkey/verify,totp/verify}
   /enroll    enrollment wizard            /api/reauth/{options,verify}
   /recover   lost passkey                 /api/security/...    (own devices, recovery codes, sessions)
   /security  my devices                   /api/admins/...      (admin management - admins.manage)
@@ -21,7 +21,7 @@ from flask import Blueprint, flash, g, jsonify, redirect, render_template, reque
 import admin_auth as aa
 import admin_crypto
 import auth_common
-from admin_store import Conflict, StoreError
+from admin_store import Conflict, StoreError, StoreUnavailable
 
 ENROLL_KEY = "adm_enroll"
 
@@ -185,34 +185,41 @@ def create_blueprint(admin_path):
         return aa.create_admin(email, name, "super_admin", [], "setup_pending", "initial-setup")
 
     # ---------------------------------------------------------------------------- invitations ----
-    @bp.get("/invite/<token>")
-    def invite(token):
-        rec, admin = aa.get_invite_by_token(token)
+    @bp.get("/invite")
+    def invite():
+        """The token is after '#', so this page never sees it. The browser sends it only when the person continues."""
+        return render_template("admin_auth/invite.html")
+
+    @bp.post("/api/invite/open")
+    def invite_open():
+        rec, admin = aa.get_invite_by_token(str(_body().get("token") or ""))
         if not rec or not admin:
+            aa.ip_fail()
             aa.audit("invite-invalid", status="failure")
-            return render_template("admin_auth/message.html", title="Invitation not valid",
-                                   message="This invitation link is invalid, expired or already used. Ask the "
-                                           "Super Admin to send a new one."), 410
+            return _json_fail("This link is invalid, expired, cancelled or already used. Ask a main admin for a new one.", 410)
         state = session.get(ENROLL_KEY) or {}
         mine = (state.get("mode") == "invite" and state.get("invite_id") == rec["_rk"] and
                 rec.get("claim") and hmac.compare_digest(rec["claim"], admin_crypto.token_id(state.get("claim", ""))))
         if not mine:
             if rec.get("claim"):
                 aa.audit("invite-reuse-blocked", admin=admin, status="denied")
-                return render_template("admin_auth/message.html", title="Invitation already opened",
-                                       message="This invitation was already opened in another browser. For your "
-                                               "security it can only be used once. Ask the Super Admin to re-send it."), 410
+                aa.notify_super_admins("JOBFLEX admin link opened twice",
+                                       f"Someone tried to open the access link for {admin['email']} in a second browser. "
+                                       "It was blocked. If the right person did not open it first, cancel the link.")
+                return _json_fail("This link was already opened in another browser. For security it works once. "
+                                  "Ask a main admin for a new one.", 410)
             claim = admin_crypto.token()
-            rec["claim"] = admin_crypto.token_id(claim)
+            rec["claim"], rec["enroll_until"] = admin_crypto.token_id(claim), aa.now_ts() + aa.ENROLL_TTL
             try:
                 aa.store().replace("Invites", "i", rec["_rk"], rec, rec["_etag"])
-            except Conflict:
-                return render_template("admin_auth/message.html", title="Invitation already opened",
-                                       message="This invitation is being used elsewhere."), 410
+            except StoreError as exc:
+                if isinstance(exc, StoreUnavailable):
+                    raise
+                return _json_fail("This link is being used elsewhere.", 410)
             session[ENROLL_KEY] = {"mode": "invite", "need": "both", "admin_id": admin["id"],
                                    "invite_id": rec["_rk"], "claim": claim, "exp": aa.now_ts() + aa.ENROLL_TTL}
             aa.audit("invite-opened", admin=admin)
-        return redirect(url_for("adminauth.enroll"))
+        return _json_ok(redirect=url_for("adminauth.enroll"))
 
     # ----------------------------------------------------------------------------- enrollment ----
     def _enroll_state():
@@ -233,12 +240,12 @@ def create_blueprint(admin_path):
         elif mode == "invite":
             rec = aa.store().get("Invites", "i", state.get("invite_id") or "-")
             if (not rec or admin.get("status") != "invited" or admin.get("invite_id") != rec["_rk"]
-                    or int(rec.get("expires") or 0) < aa.now_ts()
+                    or not aa.invite_live(rec)
                     or not hmac.compare_digest(rec.get("claim") or "", admin_crypto.token_id(state.get("claim", "")))):
                 session.pop(ENROLL_KEY, None)
-                raise aa.AdminError("This invitation is no longer valid. Ask the Super Admin for a new one.", 410)
+                raise aa.AdminError("This invitation is no longer valid. Ask the main admin for a new one.", 410)
         elif mode == "recover":
-            if admin.get("status") != "active":
+            if admin.get("status") != "active" or aa.access_ended(admin):
                 session.pop(ENROLL_KEY, None)
                 raise aa.AdminError("This account is not active.", 403)
         else:
@@ -341,6 +348,7 @@ def create_blueprint(admin_path):
                 a["status"] = "active"
                 a["activated_at"] = aa.now_ts()
                 a["invite_id"] = None
+                aa.start_access(a)                          # a guest's 12 / 24 hours start now
                 holder["codes"] = aa.issue_recovery_codes(a)
         admin = aa.update_admin(admin["id"], mutate)
         if mode == "recover":
@@ -350,7 +358,10 @@ def create_blueprint(admin_path):
             aa.audit("initial-setup-completed", admin=admin, role="super_admin")
             aa.audit("totp-enrolled", admin=admin)
         elif mode == "invite":
-            aa.audit("admin-activated", admin=admin, role=admin.get("role"))
+            aa.audit("admin-activated", admin=admin, role=admin.get("role"), access=admin.get("access"))
+            aa.notify_super_admins("JOBFLEX admin access started",
+                                   f"{admin['email']} finished 2FA setup and is now signed in to the admin area.",
+                                   exclude=admin["id"])
             aa.audit("totp-enrolled", admin=admin)
         else:
             aa.audit("recovery-completed", admin=admin, replaced="totp")
@@ -390,6 +401,9 @@ def create_blueprint(admin_path):
         if admin.get("status") != "active":
             aa.audit("login-blocked", admin=admin, status="denied", reason=f"status={admin.get('status')}")
             return _json_fail("This administrator account is not active.", 403, restart=True)
+        if aa.access_ended(admin):
+            aa.audit("login-blocked", admin=admin, status="denied", reason="access time over")
+            return _json_fail(aa.ACCESS_OVER, 403, restart=True)
         if aa.admin_locked(admin):
             aa.audit("login-locked", admin=admin, status="denied")
             return _json_fail("This account is temporarily locked. Try again later.", 429, restart=True)
@@ -405,7 +419,7 @@ def create_blueprint(admin_path):
             session.pop("adm_pending", None)
             raise aa.AdminError("That took too long. Start again with your passkey.", 401)
         admin = aa.get_admin(rec.get("admin_id"))
-        if not admin or admin.get("status") != "active":
+        if not admin or admin.get("status") != "active" or aa.access_ended(admin):
             aa.drop_challenge(session.pop("adm_pending", None))
             raise aa.AdminError("This administrator account is not active.", 403)
         if aa.admin_locked(admin):
@@ -461,7 +475,7 @@ def create_blueprint(admin_path):
                  remaining=aa.public_admin(updated)["recovery_left"])
         aa.notify(updated, "Recovery code used on your JOBFLEX admin account",
                   "A recovery code was used to replace your authenticator app. If this was not you, contact the "
-                  "Super Admin immediately.")
+                  "main admin immediately.")
         aa.notify_super_admins("JOBFLEX admin recovery", f"{updated['email']} used a recovery code (lost authenticator).",
                                exclude=updated["id"])
         return _json_ok(redirect=url_for("adminauth.enroll"))
@@ -483,7 +497,7 @@ def create_blueprint(admin_path):
             aa.ip_fail()
             return _json_fail(generic, 401)
         admin = aa.get_admin_by_email(email)
-        if not admin or admin.get("status") != "active":
+        if not admin or admin.get("status") != "active" or aa.access_ended(admin):
             admin_crypto.check_recovery_code(auth_common.DUMMY_HASH, "x" * 12)   # same work as a real check
             aa.ip_fail()
             aa.audit("recovery-failed", status="failure", email=email, reason="unknown-or-inactive")
@@ -502,7 +516,7 @@ def create_blueprint(admin_path):
         aa.audit("recovery-code-used", admin=updated, flow="lost-passkey",
                  remaining=aa.public_admin(updated)["recovery_left"])
         aa.notify(updated, "Recovery code used on your JOBFLEX admin account",
-                  "A recovery code was used to register a new passkey. If this was not you, contact the Super Admin "
+                  "A recovery code was used to register a new passkey. If this was not you, contact the main admin "
                   "immediately.")
         aa.notify_super_admins("JOBFLEX admin recovery", f"{updated['email']} used a recovery code (lost passkey).",
                                exclude=updated["id"])
@@ -560,7 +574,7 @@ def create_blueprint(admin_path):
                                body.get("name"))
         aa.audit("passkey-registered", admin=admin, flow="add-device")
         aa.notify(admin, "New passkey added to your JOBFLEX admin account",
-                  "A new passkey was added to your account. If this was not you, revoke it and contact the Super Admin.")
+                  "A new passkey was added to your account. If this was not you, revoke it and contact the main admin.")
         return _json_ok()
 
     @bp.post("/api/security/passkeys/<cred_id>/revoke")
@@ -600,11 +614,21 @@ def create_blueprint(admin_path):
     @bp.get("/admins")
     @admin_page("admins.manage")
     def admins(admin):
-        rows = [aa.public_admin(a, with_credentials=True) for a in aa.list_admins()
-                if a.get("status") != "setup_pending"]
-        assignable = sorted(aa.effective_permissions(admin))
+        everyone = [a for a in aa.list_admins() if a.get("status") != "setup_pending"]
+        live, rows = aa.session_counts(everyone), []
+        for a in everyone:
+            row = aa.public_admin(a, with_credentials=True)
+            row["sessions"] = live.get(a["id"], 0)
+            rec = aa.store().get("Invites", "i", a["invite_id"]) if a.get("invite_id") else None
+            row["link"] = None
+            if rec and aa.invite_live(rec):
+                row["link"] = {"opened": bool(rec.get("claim")), "expires": rec.get("expires")}
+            rows.append(row)
+        assignable = sorted(set(aa.PERMISSIONS) - aa.MAIN_ADMIN_ONLY)
         return render_template("admin_auth/admins.html", **_page_ctx(admin), admins=rows, roles=aa.ROLES,
-                               permissions=aa.PERMISSIONS, assignable=assignable, invite_hours=aa.invite_hours())
+                               permissions=aa.PERMISSIONS, assignable=assignable,
+                               link_times=aa.LINK_TIMES, access_times=aa.ACCESS_TIMES, max_main=aa.MAX_SUPER_ADMINS,
+                               main_count=sum(1 for r in rows if r["role"] == "super_admin"))
 
     def _target(actor, admin_id):
         target = aa.get_admin(admin_id)
@@ -613,39 +637,43 @@ def create_blueprint(admin_path):
         if target["id"] == actor["id"]:
             raise aa.AdminError("Use the Security page to manage your own account.", 403)
         if target.get("role") == "super_admin" and actor.get("role") != "super_admin":
-            raise aa.AdminError("Only a Super Admin can manage another Super Admin.", 403)
+            raise aa.AdminError("Only a main admin can manage another main admin.", 403)
         if actor.get("role") != "super_admin" and not aa.effective_permissions(target) <= aa.effective_permissions(actor):
-            raise aa.AdminError("This administrator has permissions you do not have. Ask a Super Admin.", 403)
+            raise aa.AdminError("This administrator has permissions you do not have. Ask a main admin.", 403)
         return target
-
-    def _deliver_new_link(target, admin, make_link):
-        """Whoever holds the link of an existing administrator can sign in as them. Only a Super Admin gets to see
-        it; for everyone else it goes to the administrator's own mailbox, or is not created at all."""
-        is_super = admin.get("role") == "super_admin"
-        if not is_super and not aa.mail_configured():
-            raise aa.AdminError("Email is not configured, so only a Super Admin can do this.", 409)
-        target, token = make_link()
-        url, emailed = _deliver_invite(target, token, admin)
-        return target, _json_ok(emailed=emailed, expires_hours=aa.invite_hours(), **({"invite_url": url} if is_super else {}))
 
     def _checked_access(actor, role, permissions):
         if role not in aa.ROLES:
             raise aa.AdminError("Unknown role.")
-        if role == "super_admin" and actor.get("role") != "super_admin":
-            raise aa.AdminError("Only a Super Admin can grant the Super Admin role.", 403)
-        perms = aa.clean_permissions(permissions if isinstance(permissions, list) else [])
-        if role != "super_admin" and not set(perms) <= aa.effective_permissions(actor):
-            raise aa.AdminError("You cannot grant permissions you do not have.", 403)
-        return perms
+        wanted = permissions if isinstance(permissions, list) else []
+        if role != "super_admin" and aa.MAIN_ADMIN_ONLY & {p for p in wanted if isinstance(p, str)}:
+            raise aa.AdminError("Only main admins can manage administrators.", 403)
+        return aa.clean_permissions([p for p in wanted if isinstance(p, str)])
 
-    def _deliver_invite(target, token, actor):
-        url = aa.invite_url(token)
-        emailed = aa._send(target["email"], "You're invited to administer JOBFLEX",
-                           f"Hello {target.get('name')},\n\n{actor.get('name')} invited you to become a JOBFLEX "
-                           f"administrator. Open this single-use link within {aa.invite_hours()} hours on the device "
-                           f"you will use, then register your own passkey and authenticator app:\n\n{url}\n\n"
-                           "If you were not expecting this, ignore this email.")
-        return url, emailed
+    def _times(body, role, access_default="12h"):
+        """(link time, access time) chosen by the main admin. Unknown values are refused, never guessed."""
+        link, access = body.get("link_time") or "5m", body.get("access_time") or access_default
+        if link not in aa.LINK_TIMES or access not in aa.ACCESS_TIMES:
+            raise aa.AdminError("Choose one of the listed times.")
+        if role == "super_admin" and link == "permanent":
+            raise aa.AdminError("A main admin link must have a time limit. Choose 5 minutes or 1 day.")
+        return link, access
+
+    def _link_result(target, token, actor, link):
+        url, label = aa.invite_url(token), aa.LINK_TIMES[link][0]
+        mode = aa.access_mode(target)
+        access = aa.ACCESS_TIMES[mode][0] if mode else "main admin"
+        emailed = aa._send(target["email"], "Your JOBFLEX admin access link",
+                           f"Hello {target.get('name')},\n\n{actor.get('name')} gave you access to the JOBFLEX admin "
+                           f"area.\nLink time limit: {label}\nAccess time: {access}\n\nOpen this link on your own "
+                           f"device. It works once:\n\n{url}\n\nYou will set up your own passkey and authenticator "
+                           "app. If you were not expecting this, ignore this email.")
+        aa.notify_super_admins("JOBFLEX admin link created",
+                               f"{actor['email']} created an admin link for {target['email']} (link: {label}, access: "
+                               f"{access}). If you did not expect this, cancel it on the Administrators page.",
+                               exclude=actor["id"])
+        return _json_ok(invite_url=url, emailed=emailed, link_label=label, access_label=access,
+                        main_admin=mode is None)
 
     @bp.post("/api/admins/invite")
     @admin_api("admins.manage", reauth=True)
@@ -653,26 +681,67 @@ def create_blueprint(admin_path):
         body = _body()
         role = body.get("role") or "admin"
         perms = _checked_access(admin, role, body.get("permissions"))
-        target = aa.create_admin(body.get("email"), body.get("name"), role, perms, "invited", admin["id"])
-        token = aa.create_invite(target, admin["id"])
+        link, access = _times(body, role)
+        if role == "super_admin":
+            aa.check_main_admin_slot()
+        target = aa.create_admin(body.get("email"), body.get("name"), role, perms, "invited", admin["id"], access)
+        if role == "super_admin" and len(aa.main_admins()) > aa.MAX_SUPER_ADMINS:      # two requests at once
+            aa.delete_admin_completely(target)
+            raise aa.AdminError(f"There can only be {aa.MAX_SUPER_ADMINS} main admins.", 409)
+        token = aa.create_invite(target, admin["id"], aa.LINK_TIMES[link][1])
         aa.save_admin(target)
-        url, emailed = _deliver_invite(target, token, admin)
-        aa.audit("admin-invited", admin=admin, target=target["email"], role=role, permissions=",".join(perms))
-        return _json_ok(invite_url=url, emailed=emailed, expires_hours=aa.invite_hours())
+        aa.audit("admin-invited", admin=admin, target=target["email"], role=role, permissions=",".join(perms),
+                 link_time=link, access_time=target.get("access") or "main admin")
+        return _link_result(target, token, admin, link)
 
     @bp.post("/api/admins/<admin_id>/resend-invite")
     @admin_api("admins.manage", reauth=True)
     def resend_invite(admin, admin_id):
         target = _target(admin, admin_id)
         if target.get("status") != "invited":
-            return _json_fail("This administrator has already registered. Use Reset enrollment instead.", 409)
+            return _json_fail("This administrator has already registered. Use Reset sign-in instead.", 409)
+        link, access = _times(_body(), target.get("role"), aa.access_mode(target))
         holder = {}
 
         def mutate(a):
-            holder["token"] = aa.create_invite(a, admin["id"])
-        target, reply = _deliver_new_link(target, admin, lambda: (aa.update_admin(target["id"], mutate), holder["token"]))
-        aa.audit("admin-invite-resent", admin=admin, target=target["email"])
-        return reply
+            if a.get("role") != "super_admin":
+                a["access"] = access
+            holder["token"] = aa.create_invite(a, admin["id"], aa.LINK_TIMES[link][1])
+        target = aa.update_admin(target["id"], mutate)
+        aa.audit("admin-invite-resent", admin=admin, target=target["email"], link_time=link)
+        return _link_result(target, holder["token"], admin, link)
+
+    @bp.post("/api/admins/<admin_id>/cancel-link")
+    @admin_api("admins.manage", reauth=True)
+    def cancel_link(admin, admin_id):
+        target = _target(admin, admin_id)
+        if target.get("status") != "invited":
+            return _json_fail("This person has no open link.", 409)
+        aa.update_admin(target["id"], aa.cancel_invite)
+        aa.audit("admin-link-cancelled", admin=admin, target=target["email"])
+        return _json_ok()
+
+    @bp.post("/api/admins/<admin_id>/sign-out")
+    @admin_api("admins.manage", reauth=True)
+    def sign_out_admin(admin, admin_id):
+        target = _target(admin, admin_id)
+        aa.revoke_all_sessions(target["id"])
+        aa.audit("admin-signed-out", admin=admin, target=target["email"])
+        return _json_ok()
+
+    @bp.post("/api/admins/<admin_id>/access-time")
+    @admin_api("admins.manage", reauth=True)
+    def set_access_time(admin, admin_id):
+        """Give a registered guest a new 12 h / 24 h / permanent period, counted from now."""
+        target = _target(admin, admin_id)
+        mode = _body().get("access_time")
+        if mode not in aa.ACCESS_TIMES:
+            return _json_fail("Choose one of the listed times.")
+        if target.get("role") == "super_admin" or target.get("status") != "active":
+            return _json_fail("Only active guest admins have an access time.", 409)
+        aa.update_admin(target["id"], lambda a: aa.start_access(a, mode))
+        aa.audit("admin-access-time-changed", admin=admin, target=target["email"], access_time=mode)
+        return _json_ok()
 
     @bp.post("/api/admins/<admin_id>/status")
     @admin_api("admins.manage", reauth=True)
@@ -682,7 +751,7 @@ def create_blueprint(admin_path):
         if target.get("status") not in ("active", "disabled"):
             return _json_fail("Only registered administrators can be activated or deactivated.", 409)
         if not active and target.get("role") == "super_admin" and not aa.active_super_admins(exclude=target["id"]):
-            return _json_fail("The last active Super Admin cannot be deactivated.", 409)
+            return _json_fail("The last active main admin cannot be deactivated.", 409)
 
         def mutate(a):
             a["status"] = "active" if active else "disabled"
@@ -696,33 +765,34 @@ def create_blueprint(admin_path):
     @bp.post("/api/admins/<admin_id>/access")
     @admin_api("admins.manage", reauth=True)
     def set_access(admin, admin_id):
+        """Change what a guest may do. Roles never change here: a second main admin gets their own link."""
         target = _target(admin, admin_id)
+        if target.get("role") == "super_admin":
+            return _json_fail("Main admins always have full access.", 409)
         body = _body()
-        role = body.get("role") or target.get("role")
-        perms = _checked_access(admin, role, body.get("permissions"))
-        if (target.get("role") == "super_admin" and role != "super_admin" and target.get("status") == "active"
-                and not aa.active_super_admins(exclude=target["id"])):
-            return _json_fail("The last active Super Admin cannot be demoted.", 409)
-        before = (target.get("role"), ",".join(sorted(aa.effective_permissions(target))))
+        if body.get("role") not in (None, "admin"):
+            return _json_fail("Create a main admin link instead of changing a guest into a main admin.", 409)
+        perms = _checked_access(admin, "admin", body.get("permissions"))
+        before = ",".join(sorted(aa.effective_permissions(target)))
 
         def mutate(a):
-            a["role"] = role
-            a["permissions"] = sorted(aa.PERMISSIONS) if role == "super_admin" else perms
+            a["permissions"] = perms
         target = aa.update_admin(target["id"], mutate)
-        aa.audit("admin-permissions-changed", admin=admin, target=target["email"], old_role=before[0],
-                 new_role=role, old_permissions=before[1], new_permissions=",".join(sorted(aa.effective_permissions(target))))
+        aa.audit("admin-permissions-changed", admin=admin, target=target["email"], old_permissions=before,
+                 new_permissions=",".join(sorted(aa.effective_permissions(target))))
         return _json_ok()
 
     @bp.post("/api/admins/<admin_id>/reset")
     @admin_api("admins.manage", reauth=True)
     def reset_admin(admin, admin_id):
         target = _target(admin, admin_id)
-        target, reply = _deliver_new_link(target, admin, lambda: aa.reset_enrollment(target["id"], admin["id"]))
-        aa.audit("admin-enrollment-reset", admin=admin, target=target["email"])
+        link, access = _times(_body(), target.get("role"), aa.access_mode(target))
+        target, token = aa.reset_enrollment(target["id"], admin["id"], aa.LINK_TIMES[link][1], access)
+        aa.audit("admin-enrollment-reset", admin=admin, target=target["email"], link_time=link)
         aa.notify(target, "Your JOBFLEX admin sign-in was reset",
                   "All your passkeys, your authenticator app and recovery codes were removed by "
-                  f"{admin.get('name')}. Use the new invitation to register again.")
-        return reply
+                  f"{admin.get('name')}. Use the new link to register again.")
+        return _link_result(target, token, admin, link)
 
     @bp.post("/api/admins/<admin_id>/passkeys/<cred_id>/revoke")
     @admin_api("admins.manage", reauth=True)
@@ -741,7 +811,7 @@ def create_blueprint(admin_path):
     def remove_admin(admin, admin_id):
         target = _target(admin, admin_id)
         if target.get("role") == "super_admin" and not aa.active_super_admins(exclude=target["id"]):
-            return _json_fail("The last Super Admin cannot be removed.", 409)
+            return _json_fail("The last main admin cannot be removed.", 409)
         aa.delete_admin_completely(target)
         aa.audit("admin-removed", admin=admin, target=target["email"], role=target.get("role"))
         return _json_ok()
@@ -761,6 +831,9 @@ def create_blueprint(admin_path):
     # --------------------------------------------------------------- response hooks (whole app) ----
     @bp.after_app_request
     def _cookie(resp):
+        if request.path.startswith(f"/{admin_path}"):
+            resp.headers["Cache-Control"] = "no-store"            # nothing left behind in browser or proxy caches
+            resp.headers["Referrer-Policy"] = "same-origin"       # the private address is never sent to other sites
         return aa.apply_cookie(resp)
 
     return bp
